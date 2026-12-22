@@ -254,7 +254,7 @@ class QilouApp {
 
         case 'TOPPING_ADDED': {
           const r = getDrawerVisualRect(this.layout.drawers[ev.drawerIdx], true);
-          this.audio.playTopping();
+          this.audio.playTopping(ev.topping);
           this.juice.spawnSparkles(r.x + r.w * 0.5, r.y + r.h * 0.45, 5, '#ffe596');
           break;
         }
@@ -294,7 +294,7 @@ class QilouApp {
 
         case 'SCRAPE_DONE': {
           const pl = this.layout.plates[ev.plateIdx];
-          this.audio.playPerfectDing();
+          this.audio.playScrapeFinish();
           this.juice.spawnSparkles(pl.cx, pl.cy, 8, ev.quality === 'PERFECT' ? '#ffe596' : '#f5a65b');
           this.juice.spawnPopup(ev.quality === 'PERFECT' ? '靓肠上碟!' : '微老上碟', pl.cx, pl.cy - 26, '#fffaf0', 15);
           void vibrateShort('light');

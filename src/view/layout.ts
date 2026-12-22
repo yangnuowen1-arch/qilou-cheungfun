@@ -38,6 +38,7 @@ export interface CustomerSlotLayout {
   avatarRect: Rect;
   bubbleRect: Rect;
   patienceRect: Rect;
+  heartCenter: Point;
   coinOrigin: Point;
 }
 
@@ -77,6 +78,7 @@ export interface GameLayout {
   hudBar: Rect;
   dayHotspot: Rect;
   timerRect: Rect;
+  revenueRect: Rect;
   coinsRect: Rect;
   coinsTarget: Point;
   muteRect: Rect;
@@ -157,93 +159,121 @@ export function createLayout(insets?: WindowInsets, stageScale = 1): GameLayout 
   const invScale = stageScale > 0 ? 1 / stageScale : 1;
   const rawTop = insets ? Math.max(0, insets.top) * invScale : 0;
   const rawBottom = insets ? Math.max(0, insets.bottom) * invScale : 0;
-  const topInset = Math.min(54, Math.round(rawTop));
-  const bottomInset = Math.min(24, Math.round(rawBottom));
+  const topInset = Math.min(48, Math.round(rawTop));
+  const bottomInset = Math.min(18, Math.round(rawBottom));
 
+  // Diegetic hanging top HUD
   const hudY = topInset + 6;
-  const hudH = 40;
-  const hudBar: Rect = { x: 8, y: hudY, w: STAGE_WIDTH - 16, h: hudH };
-  const dayHotspot: Rect = { x: 10, y: hudY + 2, w: 86, h: 36 };
-  const timerRect: Rect = { x: 102, y: hudY + 2, w: 78, h: 36 };
-  const coinsRect: Rect = { x: 186, y: hudY + 2, w: 204, h: 36 };
-  const coinsTarget: Point = { x: coinsRect.x + 26, y: coinsRect.y + coinsRect.h * 0.5 };
-  const muteRect: Rect = { x: 396, y: hudY + 1, w: 42, h: 38 };
+  const hudBar: Rect = { x: 0, y: 0, w: STAGE_WIDTH, h: hudY + 62 };
+  // Top-left hanging tear-off DAY calendar (3-tap debug hotspot)
+  const dayHotspot: Rect = { x: 10, y: hudY + 2, w: 62, h: 60 };
+  // Tilted wooden retro LED timer clock beside calendar
+  const timerRect: Rect = { x: 80, y: hudY + 6, w: 78, h: 48 };
+  // Top-right translucent pill stack (revenue/target + coins) + circular mute button
+  const revenueRect: Rect = { x: 248, y: hudY + 4, w: 140, h: 28 };
+  const coinsRect: Rect = { x: 274, y: hudY + 36, w: 114, h: 28 };
+  const coinsTarget: Point = { x: coinsRect.x + 16, y: coinsRect.y + coinsRect.h * 0.5 };
+  const muteRect: Rect = { x: 396, y: hudY + 12, w: 42, h: 42 };
 
-  const awningY = hudY + hudH + 4;
-  const awningH = 20;
-  const awningRect: Rect = { x: 0, y: awningY, w: STAGE_WIDTH, h: awningH };
+  // Subtle top scalloped trim strip above hanging wall
+  const awningRect: Rect = { x: 0, y: 0, w: STAGE_WIDTH, h: Math.max(10, topInset + 6) };
 
-  const counterY = 262;
-  const counterH = 20;
+  // Thick beveled warm oak counter rail separating customers from workbench
+  const counterY = 260;
+  const counterH = 22;
   const counterRect: Rect = { x: 0, y: counterY, w: STAGE_WIDTH, h: counterH };
 
-  const customerZoneY = awningY + awningH;
-  const customerZoneH = Math.max(120, counterY - customerZoneY);
+  const customerZoneY = hudY + 66;
+  const customerZoneH = Math.max(116, counterY - customerZoneY);
   const customerZone: Rect = { x: 0, y: customerZoneY, w: STAGE_WIDTH, h: customerZoneH };
 
-  const slotGap = 8;
-  const slotPadX = 10;
-  const slotW = (STAGE_WIDTH - slotPadX * 2 - slotGap * 2) / 3;
+  // 3 horizontal customer slots shifted right slightly past the left brick pillar
+  const slotPadLeft = 36;
+  const slotPadRight = 8;
+  const slotGap = 6;
+  const slotW = (STAGE_WIDTH - slotPadLeft - slotPadRight - slotGap * 2) / 3;
   const customers = [0, 1, 2].map((idx) => {
     const slot = idx as 0 | 1 | 2;
-    const x = slotPadX + idx * (slotW + slotGap);
-    const bubbleH = Math.min(64, Math.max(52, customerZoneH * 0.42));
-    const bubbleY = customerZoneY + 6;
-    const patienceY = bubbleY + bubbleH + 4;
-    const patienceH = 8;
-    const avatarY = patienceY + patienceH + 4;
-    const avatarH = Math.max(46, counterY - avatarY);
+    const x = slotPadLeft + idx * (slotW + slotGap);
+
+    // Vertical heart-tube patience meter on the customer's LEFT
+    const tubeH = Math.min(72, Math.max(54, customerZoneH * 0.54));
+    const tubeY = counterY - tubeH - 22;
+    const patienceRect: Rect = { x: x + 2, y: tubeY, w: 11, h: tubeH };
+    const heartCenter: Point = { x: patienceRect.x + patienceRect.w * 0.5, y: tubeY + tubeH + 8 };
+
+    // Expressive comic character behind the counter
+    const avatarH = Math.max(72, Math.min(104, customerZoneH - 20));
+    const avatarRect: Rect = {
+      x: x + 10,
+      y: counterY - avatarH,
+      w: 66,
+      h: avatarH,
+    };
+
+    // Frosted translucent order bubble on customer's upper-RIGHT
+    const bubbleW = 68;
+    const bubbleH = Math.min(82, Math.max(66, customerZoneH * 0.66));
+    const bubbleRect: Rect = {
+      x: x + slotW - bubbleW + 2,
+      y: customerZoneY + 4,
+      w: bubbleW,
+      h: bubbleH,
+    };
+
     return {
       slot,
       areaRect: { x, y: customerZoneY, w: slotW, h: customerZoneH },
-      bubbleRect: { x: x + 2, y: bubbleY, w: slotW - 4, h: bubbleH },
-      patienceRect: { x: x + 10, y: patienceY, w: slotW - 20, h: patienceH },
-      avatarRect: { x: x + 14, y: avatarY, w: slotW - 28, h: avatarH },
-      coinOrigin: { x: x + slotW * 0.5, y: avatarY + 12 },
+      bubbleRect,
+      patienceRect,
+      heartCenter,
+      avatarRect,
+      coinOrigin: { x: avatarRect.x + avatarRect.w * 0.5, y: avatarRect.y + 18 },
     };
   }) as [CustomerSlotLayout, CustomerSlotLayout, CustomerSlotLayout];
 
-  // Middle 35% (y: 282..560)
+  // Seamless 2.5D stainless steel workbench (y: 282..758, bullnose 758..778, wood floor 778..800)
   const middleY = 282;
-  const middleH = 278;
+  const middleH = 276;
   const middleZone: Rect = { x: 0, y: middleY, w: STAGE_WIDTH, h: middleH };
 
-  const steamerChassis: Rect = { x: 10, y: 292, w: 250, h: 258 };
-  const drawer0Base: Rect = { x: 20, y: 304, w: 222, h: 112 };
-  const drawer1Base: Rect = { x: 20, y: 428, w: 222, h: 112 };
+  // Left 58%: dual-drawer stainless steel steamer with warm amber firebox side vents
+  const steamerChassis: Rect = { x: 14, y: 294, w: 248, h: 256 };
+  const drawer0Base: Rect = { x: 30, y: 306, w: 214, h: 110 };
+  const drawer1Base: Rect = { x: 30, y: 428, w: 214, h: 110 };
   const drawers: [DrawerLayout, DrawerLayout] = [
     {
       index: 0,
-      slotRect: { x: 16, y: 300, w: 238, h: 120 },
+      slotRect: { x: 26, y: 302, w: 226, h: 118 },
       baseRect: drawer0Base,
-      handleOffsetX: 48,
+      handleOffsetX: 44,
       handleOffsetY: drawer0Base.h - 22,
-      handleW: drawer0Base.w - 96,
+      handleW: drawer0Base.w - 88,
       handleH: 18,
     },
     {
       index: 1,
-      slotRect: { x: 16, y: 424, w: 238, h: 120 },
+      slotRect: { x: 26, y: 424, w: 226, h: 118 },
       baseRect: drawer1Base,
-      handleOffsetX: 48,
+      handleOffsetX: 44,
       handleOffsetY: drawer1Base.h - 22,
-      handleW: drawer1Base.w - 96,
+      handleW: drawer1Base.w - 88,
       handleH: 18,
     },
   ];
 
-  // Right 42% plating zone
-  const platingZone: Rect = { x: 268, y: 292, w: 172, h: 258 };
-  const platingHeader: Rect = { x: 274, y: 296, w: 160, h: 24 };
+  // Right 42%: porcelain plates resting directly on brushed stainless steel countertop
+  const platingZone: Rect = { x: 270, y: 294, w: 168, h: 256 };
+  const platingHeader: Rect = { x: 278, y: 296, w: 152, h: 22 };
   const plateCx = 354;
   const plateRadius = 47;
   const plates: [PlateLayout, PlateLayout] = [
     {
       index: 0,
       cx: plateCx,
-      cy: 378,
+      cy: 376,
       radius: plateRadius,
-      rect: { x: plateCx - 68, y: 326, w: 136, h: 104 },
+      rect: { x: plateCx - 68, y: 324, w: 136, h: 104 },
     },
     {
       index: 1,
@@ -254,19 +284,20 @@ export function createLayout(insets?: WindowInsets, stageScale = 1): GameLayout 
     },
   ];
 
-  // Bottom 30% (y: 560..800-bottomInset)
-  const bottomY = 560;
-  const bottomH = STAGE_HEIGHT - bottomY - bottomInset;
+  // Bottom 2x4 countertop kitchenware deck (leaves stainless bullnose + wood floor visible at y: 758..800)
+  const bottomY = 562;
+  const deckBottom = 754 - Math.max(0, bottomInset - 8);
+  const bottomH = deckBottom - bottomY;
   const bottomZone: Rect = { x: 0, y: bottomY, w: STAGE_WIDTH, h: bottomH };
 
   const padX = 12;
-  const padY = 12;
+  const padY = 6;
   const gapX = 10;
   const gapY = 10;
   const cols = 4;
   const rows = 2;
   const btnW = (STAGE_WIDTH - padX * 2 - gapX * (cols - 1)) / cols;
-  const btnH = Math.min(104, (bottomH - padY * 2 - gapY * (rows - 1)) / rows);
+  const btnH = Math.min(86, (bottomH - padY * 2 - gapY * (rows - 1)) / rows);
 
   const tools: ToolButtonLayout[] = [];
   const toolById = {} as Record<ToolId, ToolButtonLayout>;
@@ -290,11 +321,16 @@ export function createLayout(insets?: WindowInsets, stageScale = 1): GameLayout 
   }
 
   // Title overlay
-  const titleCard: Rect = { x: 34, y: 158, w: STAGE_WIDTH - 68, h: 484 };
-  const titleStartBtn: Rect = { x: 96, y: 542, w: STAGE_WIDTH - 192, h: 64 };
+  const titleCard: Rect = { x: 34, y: 148, w: STAGE_WIDTH - 68, h: 500 };
+  const titleStartBtn: Rect = { x: 96, y: 552, w: STAGE_WIDTH - 192, h: 64 };
 
   // Settlement overlay
-  const settlementCard: Rect = { x: 24, y: Math.max(26, topInset + 16), w: STAGE_WIDTH - 48, h: 720 - Math.max(0, topInset - 10) };
+  const settlementCard: Rect = {
+    x: 24,
+    y: Math.max(24, topInset + 14),
+    w: STAGE_WIDTH - 48,
+    h: 720 - Math.max(0, topInset - 8),
+  };
   const sumY = settlementCard.y + 62;
   const settlementSummaryRect: Rect = {
     x: settlementCard.x + 16,
@@ -333,8 +369,8 @@ export function createLayout(insets?: WindowInsets, stageScale = 1): GameLayout 
     h: 56,
   };
 
-  // Mobile debug floating bar (positioned neatly above bottom tool deck so top customers/bubbles stay 100% clear)
-  const debugPanel: Rect = { x: 10, y: 516, w: STAGE_WIDTH - 20, h: 42 };
+  // Mobile debug floating bar (above bottom tool deck so customers/bubbles stay 100% clear)
+  const debugPanel: Rect = { x: 10, y: 514, w: STAGE_WIDTH - 20, h: 42 };
   const dbgDefs: ReadonlyArray<{ id: DebugButtonLayout['id']; label: string; w: number }> = [
     { id: 'cockroach', label: '刷蟑螂', w: 78 },
     { id: 'runner', label: '刷走数', w: 78 },
@@ -357,6 +393,7 @@ export function createLayout(insets?: WindowInsets, stageScale = 1): GameLayout 
     hudBar,
     dayHotspot,
     timerRect,
+    revenueRect,
     coinsRect,
     coinsTarget,
     muteRect,

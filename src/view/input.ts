@@ -232,12 +232,14 @@ export class InputController {
       return;
     }
 
-    // 3. Tool buttons (bottom 2x4 grid)
+    // 3. Tool buttons (bottom 2x4 countertop kitchenware deck)
     for (let i = 0; i < layout.tools.length; i += 1) {
       const tool = layout.tools[i];
       if (pointInRect(p.x, p.y, tool.rect)) {
         this.juice.triggerBounce(`tool_${tool.id}`, 0.16, 0.22);
-        this.audio.playButtonPop();
+        if (tool.id === 'slipper') {
+          this.audio.playButtonPop();
+        }
         if (tool.id === 'sauce') {
           this.activePointer = {
             id: e.pointerId,

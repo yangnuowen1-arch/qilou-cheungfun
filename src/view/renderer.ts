@@ -6,7 +6,6 @@ import type {
   EngineSnapshot,
   PlateState,
   SettlementSummary,
-  ToolId,
   ToppingType,
 } from '../config/types';
 import type { JuiceManager } from './juice';
@@ -49,6 +48,7 @@ export interface RenderContextState {
 
 const FONT_STACK =
   '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+const INK = '#231b15';
 
 export function getCockroachPosition(c: CockroachEvent): Point {
   return {
@@ -113,6 +113,78 @@ function getToppingColor(t: ToppingType): string {
   return '#2e8540';
 }
 
+function formatClock(sec: number): string {
+  const s = Math.max(0, Math.ceil(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${rem < 10 ? '0' : ''}${rem}`;
+}
+
+function drawHeart(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, fill: string): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.beginPath();
+  ctx.moveTo(0, size * 0.48);
+  ctx.bezierCurveTo(-size * 0.95, -size * 0.08, -size * 0.72, -size * 0.92, 0, -size * 0.34);
+  ctx.bezierCurveTo(size * 0.72, -size * 0.92, size * 0.95, -size * 0.08, 0, size * 0.48);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Glossy heart highlight
+  ctx.fillStyle = 'rgba(255,255,255,0.58)';
+  ctx.beginPath();
+  ctx.ellipse(-size * 0.28, -size * 0.28, size * 0.16, size * 0.09, -0.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawCoinIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  const g = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, 1, cx, cy, r);
+  g.addColorStop(0, '#fff08a');
+  g.addColorStop(0.55, '#f5bd32');
+  g.addColorStop(1, '#c47c08');
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.68, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(130, 74, 0, 0.55)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#8a4c00';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  setFont(ctx, Math.max(8, Math.round(r * 1.05)), '900');
+  ctx.fillText('¥', cx, cy + 0.5);
+}
+
+function drawOutlinedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  fill: string,
+  stroke = INK,
+  lineWidth = 3.5
+): void {
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = lineWidth;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = fill;
+  ctx.fillText(text, x, y);
+}
+
 export class GameRenderer {
   render(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
     const { transform, layout, juice, snapshot } = state;
@@ -120,20 +192,19 @@ export class GameRenderer {
     ctx.save();
     ctx.setTransform(transform.dpr, 0, 0, transform.dpr, 0, 0);
 
-    // Letterbox backdrop matching Qilou dark jade
-    ctx.fillStyle = '#18241e';
+    // Letterbox backdrop matching warm vintage espresso wood
+    ctx.fillStyle = '#201812';
     ctx.fillRect(0, 0, transform.cssWidth, transform.cssHeight);
 
     // Enter logical 450x800 stage
     ctx.translate(transform.offsetX, transform.offsetY);
     ctx.scale(transform.scale, transform.scale);
 
-    // Clip to logical stage
     ctx.beginPath();
     ctx.rect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
     ctx.clip();
 
-    // Apply visual-only screen shake
+    // Visual-only trauma screen shake
     const shake = juice.getShakeOffset();
     ctx.save();
     ctx.translate(STAGE_WIDTH * 0.5 + shake.x, STAGE_HEIGHT * 0.5 + shake.y);
@@ -143,11 +214,11 @@ export class GameRenderer {
     ctx.translate(-STAGE_WIDTH * 0.5, -STAGE_HEIGHT * 0.5);
 
     this.drawBackdrop(ctx, layout);
-    this.drawHud(ctx, state);
-    this.drawAwning(ctx, layout.awningRect);
+    this.drawLeftPillarAndBoss(ctx, state);
     this.drawCustomers(ctx, state);
     this.drawCounterBar(ctx, layout.counterRect);
     this.drawCustomerBarks(ctx, state);
+    this.drawHud(ctx, state);
     this.drawMiddleBench(ctx, state);
     this.drawCockroach(ctx, state);
     this.drawBottomTray(ctx, state);
@@ -156,14 +227,12 @@ export class GameRenderer {
     this.drawFlyingCoins(ctx, juice);
     this.drawPopups(ctx, juice);
 
-    // Hint strip when active during play
     if ((snapshot.phase === 'PLAYING' || snapshot.phase === 'DAY_DRAINING') && snapshot.statusHint) {
       this.drawStatusHint(ctx, snapshot.statusHint, state.debugOpen);
     }
 
     ctx.restore(); // end shake
 
-    // Non-blocking overlays
     if (snapshot.phase === 'TITLE') {
       this.drawTitleOverlay(ctx, state);
     } else if (snapshot.phase === 'SETTLEMENT') {
@@ -186,130 +255,409 @@ export class GameRenderer {
   }
 
   private drawBackdrop(ctx: CanvasRenderingContext2D, layout: GameLayout): void {
-    // Upper arcade street wall (warm vintage cream + gentle sunlit gradient)
-    const wallGrad = ctx.createLinearGradient(0, 0, 0, layout.counterRect.y);
-    wallGrad.addColorStop(0, '#f3e3bf');
-    wallGrad.addColorStop(0.55, '#f8eed4');
-    wallGrad.addColorStop(1, '#e8d7b3');
+    // 1. Shawarma-style diagonal diamond-tile warm taupe stall wall
+    const wallH = layout.counterRect.y;
+    const wallGrad = ctx.createLinearGradient(0, 0, 0, wallH);
+    wallGrad.addColorStop(0, '#6e5f51');
+    wallGrad.addColorStop(0.5, '#857566');
+    wallGrad.addColorStop(1, '#706052');
     ctx.fillStyle = wallGrad;
-    ctx.fillRect(0, 0, STAGE_WIDTH, layout.counterRect.y);
+    ctx.fillRect(0, 0, STAGE_WIDTH, wallH);
 
-    // Subtle vintage Manchurian window arch motifs in background
-    ctx.fillStyle = 'rgba(30, 107, 82, 0.08)';
-    for (let i = 0; i < 3; i += 1) {
-      const wx = 26 + i * 144;
-      const wy = layout.awningRect.y + 26;
-      drawRoundRect(ctx, wx, wy, 108, 128, 14);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(30, 107, 82, 0.12)';
-      ctx.lineWidth = 2;
+    // Diagonal diamond tile grout lines
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, STAGE_WIDTH, wallH);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(68, 56, 46, 0.45)';
+    ctx.lineWidth = 2;
+    const step = 34;
+    for (let x = -wallH; x < STAGE_WIDTH + wallH; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + wallH, wallH);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(x + wallH, 0);
+      ctx.lineTo(x, wallH);
+      ctx.stroke();
+    }
+    // Subtle top warm highlight diagonal facet accents
+    ctx.strokeStyle = 'rgba(255, 240, 210, 0.07)';
+    ctx.lineWidth = 1;
+    for (let x = -wallH; x < STAGE_WIDTH + wallH; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x + 2, 0);
+      ctx.lineTo(x + wallH + 2, wallH);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Warm overhead stall spotlight vignette
+    const spot = ctx.createRadialGradient(STAGE_WIDTH * 0.56, 70, 20, STAGE_WIDTH * 0.5, 110, 290);
+    spot.addColorStop(0, 'rgba(255, 232, 185, 0.16)');
+    spot.addColorStop(1, 'rgba(20, 14, 10, 0.28)');
+    ctx.fillStyle = spot;
+    ctx.fillRect(0, 0, STAGE_WIDTH, wallH);
+
+    // Slim Qilou jade-and-gold top cornice strip
+    const trimH = Math.max(8, layout.awningRect.h * 0.45);
+    ctx.fillStyle = '#1b5a44';
+    ctx.fillRect(0, 0, STAGE_WIDTH, trimH);
+    ctx.fillStyle = '#d4a64a';
+    ctx.fillRect(0, trimH, STAGE_WIDTH, 2.5);
+
+    // 2. Seamless 2.5D brushed stainless steel kitchen counter (y: 280..758)
+    const benchGrad = ctx.createLinearGradient(0, 280, 0, 758);
+    benchGrad.addColorStop(0, '#cfd6dc');
+    benchGrad.addColorStop(0.28, '#dce2e7');
+    benchGrad.addColorStop(0.62, '#c5cdd4');
+    benchGrad.addColorStop(1, '#adb7c0');
+    ctx.fillStyle = benchGrad;
+    ctx.fillRect(0, 280, STAGE_WIDTH, 478);
+
+    // Subtle brushed metal horizontal hairline grain
+    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+    ctx.lineWidth = 1;
+    for (let y = 290; y < 754; y += 9) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(STAGE_WIDTH, y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(70, 82, 92, 0.12)';
+    for (let y = 294; y < 754; y += 13) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(STAGE_WIDTH, y);
       ctx.stroke();
     }
 
-    // Stainless kitchen worktop zone
-    const benchGrad = ctx.createLinearGradient(0, 280, 0, 562);
-    benchGrad.addColorStop(0, '#d5d9dc');
-    benchGrad.addColorStop(0.5, '#c4cacf');
-    benchGrad.addColorStop(1, '#aeb6bc');
-    ctx.fillStyle = benchGrad;
-    ctx.fillRect(0, 280, STAGE_WIDTH, 282);
+    // Subtle vertical welded seam dividing steamer & plating area
+    ctx.strokeStyle = 'rgba(75, 86, 96, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 558);
+    ctx.lineTo(STAGE_WIDTH, 558);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.beginPath();
+    ctx.moveTo(0, 559.5);
+    ctx.lineTo(STAGE_WIDTH, 559.5);
+    ctx.stroke();
 
-    // Subtle ceramic tile strip behind bottom tray
-    ctx.fillStyle = '#244d3e';
-    ctx.fillRect(0, 560, STAGE_WIDTH, STAGE_HEIGHT - 560);
-    ctx.fillStyle = '#1b3d31';
-    for (let x = 0; x < STAGE_WIDTH; x += 36) {
-      ctx.fillRect(x, 560, 2, STAGE_HEIGHT - 560);
+    // Soft cast shadow under the wooden counter overhang
+    const lipShadow = ctx.createLinearGradient(0, 282, 0, 298);
+    lipShadow.addColorStop(0, 'rgba(30, 20, 12, 0.32)');
+    lipShadow.addColorStop(1, 'rgba(30, 20, 12, 0)');
+    ctx.fillStyle = lipShadow;
+    ctx.fillRect(0, 282, STAGE_WIDTH, 16);
+
+    // 3. Chunky rounded metallic bullnose front lip (y: 758..778)
+    const noseGrad = ctx.createLinearGradient(0, 758, 0, 778);
+    noseGrad.addColorStop(0, '#eef3f6');
+    noseGrad.addColorStop(0.28, '#c7d0d7');
+    noseGrad.addColorStop(0.75, '#7c8791');
+    noseGrad.addColorStop(1, '#4a535b');
+    ctx.fillStyle = noseGrad;
+    ctx.fillRect(0, 758, STAGE_WIDTH, 20);
+    ctx.fillStyle = INK;
+    ctx.fillRect(0, 757, STAGE_WIDTH, 2);
+    ctx.fillRect(0, 777, STAGE_WIDTH, 2);
+
+    // 4. Warm perspective wooden floorboards peeking below counter (y: 779..800)
+    const floorGrad = ctx.createLinearGradient(0, 779, 0, STAGE_HEIGHT);
+    floorGrad.addColorStop(0, '#6e492c');
+    floorGrad.addColorStop(1, '#9c6e44');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, 779, STAGE_WIDTH, STAGE_HEIGHT - 779);
+
+    ctx.strokeStyle = 'rgba(42, 24, 12, 0.5)';
+    ctx.lineWidth = 2;
+    for (let i = -1; i <= 7; i += 1) {
+      const topX = i * 68;
+      const botX = (topX - STAGE_WIDTH * 0.5) * 1.24 + STAGE_WIDTH * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(topX, 779);
+      ctx.lineTo(botX, STAGE_HEIGHT);
+      ctx.stroke();
     }
-    ctx.fillStyle = '#d4a64a';
-    ctx.fillRect(0, 558, STAGE_WIDTH, 4);
+  }
+
+  private drawLeftPillarAndBoss(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
+    const pillarBottom = state.layout.counterRect.y + 4;
+    // Peeking smiling Cantonese cheung-fun master mascot behind the pillar edge
+    const bob = Math.sin(state.timeNow * 2.6) * 2.2;
+    const bx = 30;
+    const by = 186 + bob;
+
+    ctx.save();
+    // Shoulders in classic white tee + red/gold vest
+    drawRoundRect(ctx, bx - 12, by + 22, 34, 46, 12);
+    ctx.fillStyle = '#fff9ec';
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    // Red-gold vest lapel
+    ctx.fillStyle = '#c93b2b';
+    ctx.beginPath();
+    ctx.moveTo(bx - 6, by + 24);
+    ctx.lineTo(bx + 12, by + 24);
+    ctx.lineTo(bx + 20, by + 64);
+    ctx.lineTo(bx - 10, by + 64);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#f5c242';
+    ctx.beginPath();
+    ctx.arc(bx + 10, by + 38, 2.5, 0, Math.PI * 2);
+    ctx.arc(bx + 10, by + 50, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Smiling head peeking right
+    ctx.beginPath();
+    ctx.arc(bx + 6, by + 6, 16, 0, Math.PI * 2);
+    ctx.fillStyle = '#f5c79e';
+    ctx.fill();
+    ctx.stroke();
+    // White chef bandana cap
+    ctx.fillStyle = '#fffaf0';
+    ctx.beginPath();
+    ctx.arc(bx + 6, by + 1, 16, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.fill();
+    ctx.stroke();
+    // Eyes & happy brow
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.arc(bx + 12, by + 6, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+    // Classic warm mustache
+    ctx.fillStyle = '#33241a';
+    ctx.beginPath();
+    ctx.ellipse(bx + 14, by + 12, 7, 3, 0.12, 0, Math.PI * 2);
+    ctx.fill();
+    // Cheery smile
+    ctx.strokeStyle = '#6e2d1e';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(bx + 11, by + 14, 4, 0.2, Math.PI * 0.85);
+    ctx.stroke();
+    ctx.restore();
+
+    // Curved stone-brick arcade pillar down the left wall (x: 0..32)
+    const pGrad = ctx.createLinearGradient(0, 0, 34, 0);
+    pGrad.addColorStop(0, '#6e4028');
+    pGrad.addColorStop(0.55, '#a66845');
+    pGrad.addColorStop(1, '#7d4a2d');
+    ctx.fillStyle = pGrad;
+    ctx.fillRect(0, 0, 30, pillarBottom);
+
+    // Brick courses
+    ctx.strokeStyle = 'rgba(42, 22, 12, 0.55)';
+    ctx.lineWidth = 1.5;
+    for (let y = 14; y < pillarBottom; y += 22) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(30, y);
+      ctx.stroke();
+      const offset = (Math.floor(y / 22) % 2) * 14;
+      ctx.beginPath();
+      ctx.moveTo(8 + offset, y);
+      ctx.lineTo(8 + offset, Math.min(pillarBottom, y + 22));
+      ctx.stroke();
+    }
+
+    // Thick comic right border on brick pillar
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(30, 0);
+    ctx.lineTo(30, pillarBottom);
+    ctx.stroke();
   }
 
   private drawHud(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
-    const { layout, snapshot, muted } = state;
+    const { layout, snapshot, muted, timeNow } = state;
 
-    // Top bar backing (covers dynamic notch inset cleanly)
-    const barGrad = ctx.createLinearGradient(0, 0, 0, layout.hudBar.y + layout.hudBar.h + 4);
-    barGrad.addColorStop(0, '#164636');
-    barGrad.addColorStop(1, '#1e6b52');
-    ctx.fillStyle = barGrad;
-    ctx.fillRect(0, 0, STAGE_WIDTH, layout.hudBar.y + layout.hudBar.h + 4);
+    // 1. Top-Left Hanging Tear-Off DAY Calendar (3-tap debug hotspot)
+    const cal = layout.dayHotspot;
+    ctx.save();
+    ctx.translate(cal.x + cal.w * 0.5, cal.y + 4);
+    ctx.rotate(-0.085); // ~ -5 deg playful Shawarma tilt
 
-    // Day hotspot badge (3-tap debug trigger)
-    drawRoundRect(ctx, layout.dayHotspot.x, layout.dayHotspot.y, layout.dayHotspot.w, layout.dayHotspot.h, 10);
-    ctx.fillStyle = '#f8efd9';
+    // Hanging wire & nail
+    ctx.strokeStyle = '#332b24';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-14, 2);
+    ctx.lineTo(0, -10);
+    ctx.lineTo(14, 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, -10, 3, 0, Math.PI * 2);
+    ctx.fillStyle = '#d4a64a';
     ctx.fill();
-    ctx.strokeStyle = '#143d30';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    ctx.fillStyle = '#1b5a45';
+    // Curved paper drop shadow
+    drawRoundRect(ctx, -26, 4, 52, 50, 7);
+    ctx.fillStyle = 'rgba(20, 12, 8, 0.35)';
+    ctx.fill();
+
+    // White calendar sheet
+    drawRoundRect(ctx, -26, 1, 52, 49, 7);
+    ctx.fillStyle = '#fffdf7';
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Bright red binding header
+    drawRoundRect(ctx, -26, 1, 52, 16, 6);
+    ctx.fillStyle = '#d93829';
+    ctx.fill();
+    ctx.fillRect(-25, 11, 50, 6);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    setFont(ctx, 15, '800');
-    ctx.fillText(`第 ${snapshot.day} 天`, layout.dayHotspot.x + layout.dayHotspot.w * 0.5, layout.dayHotspot.y + layout.dayHotspot.h * 0.5 + 1);
+    ctx.fillStyle = '#fffaf0';
+    setFont(ctx, 10, '900');
+    ctx.fillText('DAY', 0, 9.5);
 
-    // Timer pill
+    ctx.fillStyle = '#261d17';
+    setFont(ctx, 24, '900');
+    ctx.fillText(`${snapshot.day}`, 0, 33);
+    ctx.restore();
+
+    // 2. Tilted Wooden Retro LED Timer Clock (1:30)
+    const tm = layout.timerRect;
     const isDraining = snapshot.phase === 'DAY_DRAINING';
     const lowTime = snapshot.timeLeft <= 15 && snapshot.phase === 'PLAYING';
-    drawRoundRect(ctx, layout.timerRect.x, layout.timerRect.y, layout.timerRect.w, layout.timerRect.h, 10);
-    ctx.fillStyle = isDraining ? '#c93b2b' : lowTime ? '#e65a28' : '#263830';
-    ctx.fill();
-    ctx.strokeStyle = '#e5c171';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+    const pulse = lowTime ? 0.5 + 0.5 * Math.sin(timeNow * 14) : 0;
 
-    ctx.fillStyle = '#fffaf0';
-    setFont(ctx, isDraining ? 13 : 16, '800');
-    const timerText = isDraining ? '收尾中' : `${Math.ceil(snapshot.timeLeft)}s`;
-    ctx.fillText(timerText, layout.timerRect.x + layout.timerRect.w * 0.5, layout.timerRect.y + layout.timerRect.h * 0.5 + 1);
+    ctx.save();
+    ctx.translate(tm.x + tm.w * 0.5, tm.y + 4);
+    ctx.rotate(-0.07); // ~ -4 deg tilt
 
-    // Coins & daily target pill
-    const cRect = layout.coinsRect;
-    drawRoundRect(ctx, cRect.x, cRect.y, cRect.w, cRect.h, 10);
-    ctx.fillStyle = '#263830';
-    ctx.fill();
-    ctx.strokeStyle = '#e5c171';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    // Small gold coin icon
-    const coinX = cRect.x + 20;
-    const coinY = cRect.y + cRect.h * 0.5;
+    // Hanging wire
+    ctx.strokeStyle = '#332b24';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.arc(coinX, coinY, 10, 0, Math.PI * 2);
-    ctx.fillStyle = '#f5bf3d';
+    ctx.moveTo(-18, 2);
+    ctx.lineTo(0, -10);
+    ctx.lineTo(18, 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, -10, 3, 0, Math.PI * 2);
+    ctx.fillStyle = '#c89b63';
     ctx.fill();
-    ctx.strokeStyle = '#9f6a0c';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Wooden clock frame shadow
+    drawRoundRect(ctx, -37, 3, 74, 42, 9);
+    ctx.fillStyle = 'rgba(20, 12, 8, 0.36)';
+    ctx.fill();
+
+    // Chunky beveled wooden frame
+    drawRoundRect(ctx, -37, 0, 74, 40, 9);
+    const wGrad = ctx.createLinearGradient(0, 0, 0, 40);
+    wGrad.addColorStop(0, '#c68c4c');
+    wGrad.addColorStop(1, '#784a20');
+    ctx.fillStyle = wGrad;
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Recessed dark LED screen
+    drawRoundRect(ctx, -30, 6, 60, 28, 5);
+    ctx.fillStyle = isDraining ? '#521512' : '#1b1d1c';
+    ctx.fill();
+    ctx.strokeStyle = '#3b2512';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const timerText = isDraining ? '收尾中' : formatClock(snapshot.timeLeft);
+    setFont(ctx, isDraining ? 13 : 19, '900');
+    ctx.fillStyle = isDraining
+      ? '#ff8575'
+      : lowTime
+        ? pulse > 0.5 ? '#ff5c42' : '#ffab40'
+        : '#6df59b';
+    ctx.fillText(timerText, 0, 20.5);
+    ctx.restore();
+
+    // 3. Top-Right Translucent Pill Counters (Revenue/Target + Coins)
+    const targetMet = snapshot.dayRevenue >= snapshot.dayTarget;
+    const rr = layout.revenueRect;
+    drawRoundRect(ctx, rr.x, rr.y, rr.w, rr.h, 14);
+    ctx.fillStyle = 'rgba(35, 28, 22, 0.56)';
+    ctx.fill();
+    ctx.strokeStyle = targetMet ? '#72ed98' : '#fff8e8';
     ctx.lineWidth = 2;
     ctx.stroke();
-    ctx.fillStyle = '#9f6a0c';
-    setFont(ctx, 11, '900');
-    ctx.fillText('¥', coinX, coinY + 1);
 
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#ffe596';
-    setFont(ctx, 15, '800');
-    ctx.fillText(`${snapshot.coins}`, coinX + 16, coinY + 1);
+    // Mini steamed roll icon
+    const rx = rr.x + 17;
+    const ry = rr.y + rr.h * 0.5;
+    drawRoundRect(ctx, rx - 9, ry - 5, 18, 10, 5);
+    ctx.fillStyle = '#fff9eb';
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = '#9c430e';
+    ctx.fillRect(rx - 5, ry - 2, 10, 3);
 
     ctx.textAlign = 'right';
-    const targetMet = snapshot.dayRevenue >= snapshot.dayTarget;
-    ctx.fillStyle = targetMet ? '#7be69b' : '#d5e5dc';
-    setFont(ctx, 12, '700');
-    ctx.fillText(`营业 ${snapshot.dayRevenue}/${snapshot.dayTarget}`, cRect.x + cRect.w - 10, coinY + 1);
+    ctx.textBaseline = 'middle';
+    setFont(ctx, 14, '900');
+    drawOutlinedText(
+      ctx,
+      `${snapshot.dayRevenue}/${snapshot.dayTarget}`,
+      rr.x + rr.w - 11,
+      ry + 0.5,
+      targetMet ? '#8affab' : '#fffdf5',
+      INK,
+      3
+    );
 
-    // Mute toggle button
-    const mRect = layout.muteRect;
-    drawRoundRect(ctx, mRect.x, mRect.y, mRect.w, mRect.h, 10);
-    ctx.fillStyle = muted ? '#5c3c38' : '#2a7d60';
+    const cr = layout.coinsRect;
+    drawRoundRect(ctx, cr.x, cr.y, cr.w, cr.h, 14);
+    ctx.fillStyle = 'rgba(35, 28, 22, 0.56)';
     ctx.fill();
-    ctx.strokeStyle = '#f3e3bf';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#fff8e8';
+    ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Draw clean speaker vector icon
-    const mx = mRect.x + mRect.w * 0.5;
-    const my = mRect.y + mRect.h * 0.5;
+    drawCoinIcon(ctx, cr.x + 16, cr.y + cr.h * 0.5, 10);
+    ctx.textAlign = 'right';
+    setFont(ctx, 15, '900');
+    drawOutlinedText(ctx, `${snapshot.coins}`, cr.x + cr.w - 11, cr.y + cr.h * 0.5 + 0.5, '#ffe87a', INK, 3);
+
+    // 4. Circular translucent mute button
+    const mr = layout.muteRect;
+    const mx = mr.x + mr.w * 0.5;
+    const my = mr.y + mr.h * 0.5;
+    ctx.beginPath();
+    ctx.arc(mx, my, 20, 0, Math.PI * 2);
+    ctx.fillStyle = muted ? 'rgba(130, 42, 34, 0.72)' : 'rgba(35, 28, 22, 0.56)';
+    ctx.fill();
+    ctx.strokeStyle = '#fff8e8';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
     ctx.fillStyle = '#fffaf0';
     ctx.beginPath();
     ctx.moveTo(mx - 9, my - 4);
@@ -339,66 +687,46 @@ export class GameRenderer {
     }
   }
 
-  private drawAwning(ctx: CanvasRenderingContext2D, rect: Rect): void {
-    const stripeW = 25;
-    const count = Math.ceil(rect.w / stripeW);
-    for (let i = 0; i < count; i += 1) {
-      ctx.fillStyle = i % 2 === 0 ? '#1e6b52' : '#f9f1dc';
-      ctx.fillRect(i * stripeW, rect.y, stripeW, rect.h - 4);
-      ctx.beginPath();
-      ctx.arc(i * stripeW + stripeW * 0.5, rect.y + rect.h - 4, stripeW * 0.5, 0, Math.PI);
-      ctx.fill();
-    }
-    // Bottom trim line
-    ctx.strokeStyle = 'rgba(20, 61, 48, 0.35)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, rect.y + rect.h - 4);
-    ctx.lineTo(rect.w, rect.y + rect.h - 4);
-    ctx.stroke();
-  }
-
   private drawCounterBar(ctx: CanvasRenderingContext2D, rect: Rect): void {
+    // Thick beveled warm light-oak Shawarma counter rail
     const grad = ctx.createLinearGradient(0, rect.y, 0, rect.y + rect.h);
-    grad.addColorStop(0, '#c89b63');
-    grad.addColorStop(0.3, '#a97740');
-    grad.addColorStop(1, '#754e24');
+    grad.addColorStop(0, '#f2d39b');
+    grad.addColorStop(0.28, '#ddb06b');
+    grad.addColorStop(0.76, '#b88240');
+    grad.addColorStop(1, '#855622');
     ctx.fillStyle = grad;
     ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
 
-    ctx.fillStyle = 'rgba(255, 240, 200, 0.35)';
-    ctx.fillRect(rect.x, rect.y, rect.w, 3);
-    ctx.fillStyle = 'rgba(44, 36, 30, 0.4)';
-    ctx.fillRect(rect.x, rect.y + rect.h - 3, rect.w, 3);
+    // Subtle woodgrain lines
+    ctx.strokeStyle = 'rgba(110, 68, 24, 0.25)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, rect.y + 7);
+    ctx.lineTo(rect.w, rect.y + 7);
+    ctx.moveTo(0, rect.y + 14);
+    ctx.lineTo(rect.w, rect.y + 14);
+    ctx.stroke();
+
+    // Comic ink outline top & bottom edges
+    ctx.fillStyle = INK;
+    ctx.fillRect(rect.x, rect.y, rect.w, 2.2);
+    ctx.fillRect(rect.x, rect.y + rect.h - 2.2, rect.w, 2.2);
   }
 
   private drawCustomers(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
     const { snapshot, layout, timeNow } = state;
 
-    // Pass 1: empty stools and waiting customers
+    // Pass 1: waiting customers (behind rail & runner layer)
     for (let i = 0; i < 3; i += 1) {
       const slotLayout = layout.customers[i];
       const customer = snapshot.customers[i];
-      if (!customer) {
-        ctx.fillStyle = 'rgba(92, 77, 65, 0.14)';
-        drawRoundRect(
-          ctx,
-          slotLayout.avatarRect.x + 14,
-          layout.counterRect.y - 20,
-          slotLayout.avatarRect.w - 28,
-          20,
-          6
-        );
-        ctx.fill();
-        continue;
-      }
-
+      if (!customer) continue;
       if (customer.state !== 'FLEEING') {
         this.drawWaitingCustomer(ctx, slotLayout, customer, timeNow, snapshot.selectedPlate !== null);
       }
     }
 
-    // Pass 2: fleeing runner uncle on top z-layer so adjacent order bubbles never clip him
+    // Pass 2: fleeing runner uncle on highest customer z-layer
     for (let i = 0; i < 3; i += 1) {
       const slotLayout = layout.customers[i];
       const customer = snapshot.customers[i];
@@ -417,150 +745,280 @@ export class GameRenderer {
   ): void {
     const ratio = customer.maxPatience > 0 ? Math.max(0, Math.min(1, customer.patience / customer.maxPatience)) : 0;
     const isUrgent = ratio < 0.25;
-    const jitterX = isUrgent ? Math.sin(timeNow * 42 + customer.slot * 2) * 3 : 0;
+    const jitterX = isUrgent ? Math.sin(timeNow * 42 + customer.slot * 2) * 2.5 : 0;
 
-    // Order bubble
+    // 1. Expressive Shawarma-style comic customer bust
+    const ar = slotLayout.avatarRect;
+    const cx = ar.x + ar.w * 0.5 + jitterX;
+    const bob = Math.sin(timeNow * 3.6 + customer.slot * 1.9) * 1.8;
+    const headY = ar.y + 24 + bob;
+    const shirtColors: Record<CustomerEntity['archetype'], string> = {
+      office: '#366294',
+      auntie: '#b04868',
+      student: '#3a8c67',
+      runner: '#d15a28',
+    };
+
+    ctx.save();
+    // Shoulders & collared torso
+    drawRoundRect(ctx, cx - 25, headY + 18, 50, Math.max(28, ar.y + ar.h - (headY + 16) + 4), 16);
+    ctx.fillStyle = shirtColors[customer.archetype];
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Shirt collar detail
+    ctx.fillStyle = customer.archetype === 'office' ? '#f7f4ec' : 'rgba(255,255,255,0.28)';
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, headY + 19);
+    ctx.lineTo(cx, headY + 30);
+    ctx.lineTo(cx + 10, headY + 19);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Neck
+    ctx.fillStyle = '#ebba91';
+    ctx.fillRect(cx - 6, headY + 12, 12, 10);
+
+    // Ears
+    ctx.beginPath();
+    ctx.arc(cx - 19, headY + 1, 5, 0, Math.PI * 2);
+    ctx.arc(cx + 19, headY + 1, 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#f2c49b';
+    ctx.fill();
+    ctx.stroke();
+
+    // Expressive Head
+    ctx.beginPath();
+    ctx.ellipse(cx, headY, 19, 20, 0, 0, Math.PI * 2);
+    ctx.fillStyle = customer.mood === 'angry' ? '#de8676' : '#f7d2b2';
+    ctx.fill();
+    ctx.stroke();
+
+    // Archetype Hair / Hat / Scarf
+    ctx.fillStyle = customer.archetype === 'auntie' ? '#52342c' : '#241c18';
+    ctx.beginPath();
+    ctx.arc(cx, headY - 5, 19, Math.PI * 0.96, Math.PI * 2.04);
+    ctx.fill();
+    ctx.stroke();
+    if (customer.archetype === 'auntie') {
+      // Classic perm bun on top
+      ctx.beginPath();
+      ctx.arc(cx, headY - 23, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (customer.archetype === 'student') {
+      // Bright cap visor
+      drawRoundRect(ctx, cx - 18, headY - 17, 36, 7, 3);
+      ctx.fillStyle = '#2d7a5e';
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Large expressive comic eyes (white sclera + pupils)
+    if (customer.isRunner) {
+      ctx.fillStyle = '#18181b';
+      drawRoundRect(ctx, cx - 14, headY - 5, 12, 8, 2);
+      ctx.fill();
+      drawRoundRect(ctx, cx + 2, headY - 5, 12, 8, 2);
+      ctx.fill();
+      ctx.fillRect(cx - 2, headY - 3, 4, 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.4)';
+      ctx.fillRect(cx - 12, headY - 4, 4, 2);
+      ctx.fillRect(cx + 4, headY - 4, 4, 2);
+    } else {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(cx - 7, headY - 1, 5, 5.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + 7, headY - 1, 5, 5.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.arc(cx - 6, headY - 0.5, 2.5, 0, Math.PI * 2);
+      ctx.arc(cx + 8, headY - 0.5, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx - 5, headY - 2, 1, 0, Math.PI * 2);
+      ctx.arc(cx + 9, headY - 2, 1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Expressive eyebrows
+    ctx.strokeStyle = '#2c2019';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    if (customer.mood === 'angry' || isUrgent) {
+      ctx.moveTo(cx - 12, headY - 9);
+      ctx.lineTo(cx - 3, headY - 6);
+      ctx.moveTo(cx + 12, headY - 9);
+      ctx.lineTo(cx + 3, headY - 6);
+    } else {
+      ctx.moveTo(cx - 11, headY - 8);
+      ctx.lineTo(cx - 3, headY - 9);
+      ctx.moveTo(cx + 3, headY - 9);
+      ctx.lineTo(cx + 11, headY - 8);
+    }
+    ctx.stroke();
+
+    // Cute comic nose
+    ctx.strokeStyle = '#b07852';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(cx + 1, headY + 5, 2.5, Math.PI * 0.2, Math.PI * 0.9);
+    ctx.stroke();
+
+    // Expressive mouth
+    ctx.strokeStyle = '#5c261c';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (customer.mood === 'angry' || isUrgent) {
+      ctx.arc(cx, headY + 14, 5, Math.PI * 1.15, Math.PI * 1.85);
+    } else if (customer.mood === 'happy') {
+      ctx.arc(cx, headY + 9, 5.5, 0.12, Math.PI - 0.12);
+    } else {
+      ctx.moveTo(cx - 4, headY + 12);
+      ctx.lineTo(cx + 4, headY + 12);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Vertical Heart-Tube Patience Meter (on customer's LEFT side)
+    const pr = slotLayout.patienceRect;
+    const tubeFillColor = ratio > 0.5 ? '#35c46a' : ratio > 0.25 ? '#f5bc2e' : '#eb3b2d';
+    drawRoundRect(ctx, pr.x + jitterX, pr.y, pr.w, pr.h, 6);
+    ctx.fillStyle = 'rgba(30, 24, 20, 0.66)';
+    ctx.fill();
+    ctx.strokeStyle = '#2d2622';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    if (ratio > 0.01) {
+      const innerMaxH = pr.h - 4;
+      const fillH = Math.max(4, innerMaxH * ratio);
+      const fillY = pr.y + pr.h - 2 - fillH;
+      drawRoundRect(ctx, pr.x + 2 + jitterX, fillY, pr.w - 4, fillH, 4);
+      ctx.fillStyle = tubeFillColor;
+      ctx.fill();
+    }
+    // Glass sheen highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.4)';
+    ctx.fillRect(pr.x + 2.5 + jitterX, pr.y + 4, 2, pr.h - 10);
+
+    // Glossy red heart anchored below tube
+    const heartPulse = isUrgent ? 1 + Math.sin(timeNow * 16) * 0.14 : 1;
+    drawHeart(ctx, slotLayout.heartCenter.x + jitterX, slotLayout.heartCenter.y, 9 * heartPulse, '#e6392e');
+
+    // 3. Frosted Translucent Order Bubble (upper-RIGHT side)
     const br = slotLayout.bubbleRect;
-    drawRoundRect(ctx, br.x + jitterX, br.y, br.w, br.h, 10);
-    ctx.fillStyle = highlightServeTarget ? '#fff9e0' : '#fffdf7';
+    ctx.save();
+    drawRoundRect(ctx, br.x + 2 + jitterX, br.y + 3, br.w, br.h, 14);
+    ctx.fillStyle = 'rgba(20, 14, 10, 0.2)';
+    ctx.fill();
+
+    drawRoundRect(ctx, br.x + jitterX, br.y, br.w, br.h, 14);
+    ctx.fillStyle = highlightServeTarget ? 'rgba(255, 248, 208, 0.9)' : 'rgba(255, 255, 255, 0.76)';
     ctx.fill();
     ctx.strokeStyle = highlightServeTarget
       ? '#e5a93c'
       : customer.order.noScallion
-        ? '#c93b2b'
-        : '#3d332a';
-    ctx.lineWidth = highlightServeTarget ? 3 : 2;
+        ? '#d93829'
+        : '#ffffff';
+    ctx.lineWidth = highlightServeTarget ? 2.8 : 2;
     ctx.stroke();
 
-    // Pointer tail
-    const tailX = br.x + br.w * 0.5 + jitterX;
-    ctx.fillStyle = highlightServeTarget ? '#fff9e0' : '#fffdf7';
+    // Mini frosted tail pointing toward customer
+    ctx.fillStyle = highlightServeTarget ? 'rgba(255, 248, 208, 0.9)' : 'rgba(255, 255, 255, 0.76)';
     ctx.beginPath();
-    ctx.moveTo(tailX - 6, br.y + br.h - 1);
-    ctx.lineTo(tailX + 6, br.y + br.h - 1);
-    ctx.lineTo(tailX, br.y + br.h + 7);
+    ctx.moveTo(br.x + 2 + jitterX, br.y + br.h - 18);
+    ctx.lineTo(br.x - 6 + jitterX, br.y + br.h - 12);
+    ctx.lineTo(br.x + 2 + jitterX, br.y + br.h - 8);
     ctx.closePath();
     ctx.fill();
 
-    // Order name row
+    const bcx = br.x + br.w * 0.5 + jitterX;
+    // Mini rolled cheung-fun icon at top of bubble
+    drawRoundRect(ctx, bcx - 16, br.y + 7, 32, 12, 5);
+    ctx.fillStyle = '#fffaf0';
+    ctx.fill();
+    ctx.strokeStyle = '#998b78';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#a64d14';
+    ctx.fillRect(bcx - 11, br.y + 11, 22, 3);
+
+    // Recipe compact label
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    setFont(ctx, 11, '800');
-    ctx.fillStyle = '#2c241e';
-    ctx.fillText(customer.order.label, br.x + br.w * 0.5 + jitterX, br.y + 13);
+    ctx.fillStyle = INK;
+    setFont(ctx, 10, '900');
+    ctx.fillText(customer.order.label, bcx, br.y + 27);
 
-    // Topping badges inside bubble
+    // Mini ingredient icon badges
     const main = customer.order.mainToppings;
-    const badges: ToppingType[] = customer.order.noScallion ? [...main] : [...main, 'scallion'];
-    const badgeSize = 20;
-    const badgeGap = 4;
-    const totalW = badges.length * badgeSize + (badges.length - 1) * badgeGap;
-    let bx = br.x + (br.w - totalW) * 0.5 + jitterX;
-    const by = br.y + 23;
-    for (let i = 0; i < badges.length; i += 1) {
-      const t = badges[i];
+    const badgeSize = 18;
+    const badgeGap = 3;
+    const totalW = main.length * badgeSize + (main.length - 1) * badgeGap;
+    let bx = bcx - totalW * 0.5;
+    const by = br.y + 36;
+    for (let i = 0; i < main.length; i += 1) {
+      const t = main[i];
       drawRoundRect(ctx, bx, by, badgeSize, badgeSize, 5);
       ctx.fillStyle = getToppingColor(t);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(0,0,0,0.22)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.2;
       ctx.stroke();
       ctx.fillStyle = t === 'egg' ? '#4a3200' : '#ffffff';
-      setFont(ctx, 11, '800');
-      ctx.fillText(getToppingLabel(t), bx + badgeSize * 0.5, by + badgeSize * 0.5 + 1);
+      setFont(ctx, 10, '900');
+      ctx.fillText(getToppingLabel(t), bx + badgeSize * 0.5, by + badgeSize * 0.5 + 0.5);
       bx += badgeSize + badgeGap;
     }
 
-    // High-contrast RED 走青 tag OR green 加葱 note
+    // Bottom Scallion indicator: Shawarma-style bold RED ❌ cross for 走青!
+    const scallY = br.y + br.h - 14;
     if (customer.order.noScallion) {
-      drawRoundRect(ctx, br.x + 12 + jitterX, br.y + br.h - 18, br.w - 24, 15, 5);
-      ctx.fillStyle = '#c93b2b';
+      // Red 走青 mini pill
+      drawRoundRect(ctx, br.x + 5 + jitterX, scallY - 9, br.w - 10, 18, 6);
+      ctx.fillStyle = '#d93829';
       ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Tiny green scallion ring crossed by bold red/white X
+      const sx = br.x + 15 + jitterX;
+      ctx.beginPath();
+      ctx.arc(sx, scallY, 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#47b85c';
+      ctx.fill();
+      ctx.strokeStyle = '#fffaf0';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(sx - 4, scallY - 4);
+      ctx.lineTo(sx + 4, scallY + 4);
+      ctx.moveTo(sx + 4, scallY - 4);
+      ctx.lineTo(sx - 4, scallY + 4);
+      ctx.stroke();
+
       ctx.fillStyle = '#ffffff';
       setFont(ctx, 10, '900');
-      ctx.fillText('走青 · 不要葱', br.x + br.w * 0.5 + jitterX, br.y + br.h - 10);
+      ctx.fillText('走青', bcx + 8, scallY + 0.5);
     } else {
-      ctx.fillStyle = '#2e8540';
-      setFont(ctx, 10, '700');
-      ctx.fillText('加葱 · 要豉油', br.x + br.w * 0.5 + jitterX, br.y + br.h - 10);
+      ctx.fillStyle = '#1d6b38';
+      setFont(ctx, 9, '800');
+      ctx.fillText('+葱 +豉油', bcx, scallY);
     }
-
-    // Patience bar
-    const pr = slotLayout.patienceRect;
-    drawRoundRect(ctx, pr.x + jitterX, pr.y, pr.w, pr.h, 4);
-    ctx.fillStyle = '#3b332c';
-    ctx.fill();
-    if (ratio > 0.01) {
-      drawRoundRect(ctx, pr.x + 1 + jitterX, pr.y + 1, Math.max(4, (pr.w - 2) * ratio), pr.h - 2, 3);
-      ctx.fillStyle = ratio > 0.5 ? '#35b462' : ratio > 0.25 ? '#f2bd36' : '#e03e2d';
-      ctx.fill();
-    }
-
-    // Character avatar bust
-    const ar = slotLayout.avatarRect;
-    const cx = ar.x + ar.w * 0.5 + jitterX;
-    const bob = Math.sin(timeNow * 4 + customer.slot * 1.9) * 1.8;
-    const headY = ar.y + 18 + bob;
-    const shirtColors: Record<CustomerEntity['archetype'], string> = {
-      office: '#39608c',
-      auntie: '#9c4c68',
-      student: '#3c8566',
-      runner: '#d15d2c',
-    };
-
-    // Shoulders
-    ctx.fillStyle = shirtColors[customer.archetype];
-    drawRoundRect(ctx, cx - 24, headY + 14, 48, Math.max(18, ar.y + ar.h - (headY + 12)), 14);
-    ctx.fill();
-    ctx.strokeStyle = '#2c241e';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Head
-    ctx.beginPath();
-    ctx.arc(cx, headY, 17, 0, Math.PI * 2);
-    ctx.fillStyle = customer.mood === 'angry' ? '#d47e6e' : '#f7d2b2';
-    ctx.fill();
-    ctx.strokeStyle = '#2c241e';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Hair / cap
-    ctx.fillStyle = customer.archetype === 'auntie' ? '#4a3531' : '#26211e';
-    ctx.beginPath();
-    ctx.arc(cx, headY - 3, 17, Math.PI, Math.PI * 2);
-    ctx.fill();
-
-    // Runner subtle sunglasses cue before fleeing
-    if (customer.isRunner) {
-      ctx.fillStyle = '#1d1d1f';
-      ctx.fillRect(cx - 11, headY - 3, 9, 5);
-      ctx.fillRect(cx + 2, headY - 3, 9, 5);
-      ctx.fillRect(cx - 2, headY - 2, 4, 2);
-    } else {
-      // Eyes
-      ctx.fillStyle = '#2c241e';
-      ctx.beginPath();
-      ctx.arc(cx - 6, headY, 2, 0, Math.PI * 2);
-      ctx.arc(cx + 6, headY, 2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Mouth based on mood
-    ctx.strokeStyle = '#5c2d23';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    if (customer.mood === 'angry' || isUrgent) {
-      ctx.arc(cx, headY + 10, 5, Math.PI * 1.15, Math.PI * 1.85);
-    } else if (customer.mood === 'happy') {
-      ctx.arc(cx, headY + 5, 5, 0.15, Math.PI - 0.15);
-    } else {
-      ctx.moveTo(cx - 4, headY + 8);
-      ctx.lineTo(cx + 4, headY + 8);
-    }
-    ctx.stroke();
+    ctx.restore();
   }
 
+  // Always called AFTER drawCounterBar so Cantonese barks pop clearly on the oak rail
   private drawCustomerBarks(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
     const { snapshot, layout, timeNow } = state;
     for (let i = 0; i < 3; i += 1) {
@@ -570,16 +1028,16 @@ export class GameRenderer {
       }
       const slotLayout = layout.customers[i];
       const ratio = customer.maxPatience > 0 ? Math.max(0, Math.min(1, customer.patience / customer.maxPatience)) : 0;
-      const jitterX = ratio < 0.25 ? Math.sin(timeNow * 42 + customer.slot * 2) * 3 : 0;
+      const jitterX = ratio < 0.25 ? Math.sin(timeNow * 42 + customer.slot * 2) * 2.5 : 0;
       const cx = slotLayout.avatarRect.x + slotLayout.avatarRect.w * 0.5 + jitterX;
-      const bw = Math.min(138, slotLayout.areaRect.w + 4);
+      const bw = Math.min(138, slotLayout.areaRect.w + 8);
       const bx = Math.max(6, Math.min(STAGE_WIDTH - bw - 6, cx - bw * 0.5));
-      const by = layout.counterRect.y + 1;
+      const by = layout.counterRect.y + 2;
       drawRoundRect(ctx, bx, by, bw, 18, 6);
-      ctx.fillStyle = customer.mood === 'angry' ? '#c93b2b' : 'rgba(38, 30, 24, 0.94)';
+      ctx.fillStyle = customer.mood === 'angry' ? '#c93b2b' : 'rgba(35, 27, 21, 0.94)';
       ctx.fill();
-      ctx.strokeStyle = customer.mood === 'angry' ? '#ffd2c8' : 'rgba(245, 214, 140, 0.75)';
-      ctx.lineWidth = 1.25;
+      ctx.strokeStyle = customer.mood === 'angry' ? '#ffd2c8' : 'rgba(245, 214, 140, 0.8)';
+      ctx.lineWidth = 1.3;
       ctx.stroke();
       ctx.fillStyle = '#fffaf0';
       ctx.textAlign = 'center';
@@ -597,34 +1055,30 @@ export class GameRenderer {
   ): void {
     const visual = getCustomerVisualRect(slotLayout, customer);
     const cx = visual.x + visual.w * 0.5;
-    const headY = visual.y + 18;
+    const headY = visual.y + 22;
     const pulse = 0.5 + 0.5 * Math.sin(timeNow * 16);
 
-    // Urgent tapping halo
     ctx.beginPath();
-    ctx.arc(cx, headY + 8, 34 + pulse * 6, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(235, 64, 52, ${0.18 + pulse * 0.18})`;
+    ctx.arc(cx, headY + 12, 34 + pulse * 6, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(235, 64, 52, ${0.2 + pulse * 0.18})`;
     ctx.fill();
     ctx.strokeStyle = '#e53935';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.6;
     ctx.stroke();
 
-    // Jacket
-    drawRoundRect(ctx, cx - 24, headY + 14, 48, 30, 12);
+    drawRoundRect(ctx, cx - 24, headY + 16, 48, 32, 12);
     ctx.fillStyle = '#c84b28';
     ctx.fill();
-    ctx.strokeStyle = '#2c241e';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
     ctx.stroke();
 
-    // Head
     ctx.beginPath();
     ctx.arc(cx, headY, 18, 0, Math.PI * 2);
     ctx.fillStyle = '#f2c49b';
     ctx.fill();
     ctx.stroke();
 
-    // Slick hair + sunglasses + mustache
     ctx.fillStyle = '#1f1b18';
     ctx.beginPath();
     ctx.arc(cx, headY - 4, 18, Math.PI, Math.PI * 2);
@@ -633,12 +1087,10 @@ export class GameRenderer {
     ctx.fillRect(cx - 12, headY - 4, 10, 6);
     ctx.fillRect(cx + 2, headY - 4, 10, 6);
     ctx.fillRect(cx - 2, headY - 2, 4, 2);
-    // Mustache
     ctx.fillStyle = '#2b2420';
     ctx.fillRect(cx - 7, headY + 6, 14, 3);
 
-    // Shout bubble (compact, clamped inside stage, drawn cleanly on top z-layer)
-    const bw = 164;
+    const bw = 166;
     const bh = 40;
     const bx = Math.max(8, Math.min(STAGE_WIDTH - bw - 8, cx - bw * 0.5));
     const by = slotLayout.bubbleRect.y + 4;
@@ -646,7 +1098,7 @@ export class GameRenderer {
     ctx.fillStyle = '#ffe66d';
     ctx.fill();
     ctx.strokeStyle = '#c93b2b';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.6;
     ctx.stroke();
 
     ctx.textAlign = 'center';
@@ -658,66 +1110,74 @@ export class GameRenderer {
     setFont(ctx, 10, '800');
     ctx.fillText('点佢捉住 · 双倍赔钱!', bx + bw * 0.5, by + 28);
 
-    // Countdown bar clamped inside stage
     const ratio = customer.fleeDuration > 0 ? Math.max(0, customer.fleeTimer / customer.fleeDuration) : 0;
     const barW = 74;
     const barX = Math.max(8, Math.min(STAGE_WIDTH - barW - 8, cx - barW * 0.5));
-    drawRoundRect(ctx, barX, slotLayout.patienceRect.y, barW, 9, 4);
-    ctx.fillStyle = '#2c241e';
+    drawRoundRect(ctx, barX, headY - 28, barW, 9, 4);
+    ctx.fillStyle = INK;
     ctx.fill();
-    drawRoundRect(ctx, barX + 1, slotLayout.patienceRect.y + 1, Math.max(2, (barW - 2) * ratio), 7, 3);
+    drawRoundRect(ctx, barX + 1, headY - 27, Math.max(2, (barW - 2) * ratio), 7, 3);
     ctx.fillStyle = '#ff4b3a';
     ctx.fill();
   }
 
   private drawMiddleBench(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
-    const { layout, snapshot } = state;
+    const { layout, snapshot, timeNow } = state;
 
-    // Steamer stainless steel chassis
+    // 1. Left 58%: Comic-outlined brushed steel Cantonese steamer cabinet
     const ch = layout.steamerChassis;
+    // Soft cast shadow on countertop
+    drawRoundRect(ctx, ch.x + 3, ch.y + 5, ch.w, ch.h, 14);
+    ctx.fillStyle = 'rgba(30, 26, 22, 0.24)';
+    ctx.fill();
+
     drawRoundRect(ctx, ch.x, ch.y, ch.w, ch.h, 14);
     const steelGrad = ctx.createLinearGradient(ch.x, ch.y, ch.x + ch.w, ch.y + ch.h);
-    steelGrad.addColorStop(0, '#8d969d');
-    steelGrad.addColorStop(0.35, '#a8b0b6');
-    steelGrad.addColorStop(0.7, '#757f87');
-    steelGrad.addColorStop(1, '#58626a');
+    steelGrad.addColorStop(0, '#96a0a8');
+    steelGrad.addColorStop(0.35, '#b6bec4');
+    steelGrad.addColorStop(0.7, '#7c868e');
+    steelGrad.addColorStop(1, '#586169');
     ctx.fillStyle = steelGrad;
     ctx.fill();
-    ctx.strokeStyle = '#363d42';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.6;
     ctx.stroke();
 
-    // Specular bars on steamer cabinet
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
-    ctx.fillRect(ch.x + 8, ch.y + 3, ch.w - 16, 4);
+    // Glowing warm amber/orange firebox side vent slits (Shawarma rotisserie warmth!)
+    const heating = snapshot.drawers[0].status === 'STEAMING' || snapshot.drawers[1].status === 'STEAMING';
+    const glowAlpha = heating ? 0.72 + Math.sin(timeNow * 10) * 0.2 : 0.35;
+    for (let v = 0; v < 5; v += 1) {
+      const vy = ch.y + 34 + v * 38;
+      drawRoundRect(ctx, ch.x + 4, vy, 7, 24, 3);
+      ctx.fillStyle = `rgba(255, 130, 32, ${glowAlpha})`;
+      ctx.fill();
+      ctx.strokeStyle = '#3b1e0a';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
 
-    // Draw both steamer drawers
+    // Specular trim + corner rivets
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(ch.x + 12, ch.y + 3, ch.w - 24, 4);
+    ctx.fillStyle = '#474f57';
+    const rivetPts = [
+      [ch.x + 8, ch.y + 8],
+      [ch.x + ch.w - 8, ch.y + 8],
+      [ch.x + 8, ch.y + ch.h - 8],
+      [ch.x + ch.w - 8, ch.y + ch.h - 8],
+    ];
+    for (let i = 0; i < rivetPts.length; i += 1) {
+      ctx.beginPath();
+      ctx.arc(rivetPts[i][0], rivetPts[i][1], 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     for (let i = 0; i < 2; i += 1) {
       const idx = i as 0 | 1;
       this.drawDrawer(ctx, state, snapshot.drawers[idx], idx);
     }
 
-    // Plating zone panel
-    const pz = layout.platingZone;
-    drawRoundRect(ctx, pz.x, pz.y, pz.w, pz.h, 14);
-    ctx.fillStyle = '#eae2d0';
-    ctx.fill();
-    ctx.strokeStyle = '#5c4d41';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-
-    // Plating header tag
-    const ph = layout.platingHeader;
-    drawRoundRect(ctx, ph.x, ph.y, ph.w, ph.h, 8);
-    ctx.fillStyle = '#1e6b52';
-    ctx.fill();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#fffaf0';
-    setFont(ctx, 12, '800');
-    ctx.fillText('青花瓷出餐碟', ph.x + ph.w * 0.5, ph.y + ph.h * 0.5 + 1);
-
-    // Draw plates
+    // 2. Right 42%: Ornate porcelain plates resting DIRECTLY on the stainless steel countertop (no beige box!)
     for (let i = 0; i < 2; i += 1) {
       const idx = i as 0 | 1;
       const isDragged = state.drag !== null && state.drag.kind === 'plate' && state.drag.sourceIndex === idx;
@@ -736,10 +1196,13 @@ export class GameRenderer {
     const isActive = snapshot.activeDrawer === idx;
     const pullFactor = state.drawerPullAnim[idx];
 
-    // Recessed steaming cavity
+    // Dark recessed steamer cavity
     drawRoundRect(ctx, dLayout.slotRect.x, dLayout.slotRect.y, dLayout.slotRect.w, dLayout.slotRect.h, 10);
-    ctx.fillStyle = drawer.status === 'STEAMING' ? '#2c2926' : '#3d454b';
+    ctx.fillStyle = drawer.status === 'STEAMING' ? '#2c1f16' : '#323a40';
     ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
 
     // Animated pull-out horizontal offset
     const shiftX = pullFactor * 14;
@@ -750,7 +1213,6 @@ export class GameRenderer {
       h: dLayout.baseRect.h,
     };
 
-    // Active drawer glow ring
     if (isActive) {
       drawRoundRect(ctx, dr.x - 3, dr.y - 3, dr.w + 6, dr.h + 6, 12);
       ctx.strokeStyle = '#ffd15c';
@@ -758,95 +1220,95 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    // Drawer tray body
     drawRoundRect(ctx, dr.x, dr.y, dr.w, dr.h, 9);
     if (!drawer.isPulledOut && drawer.status === 'STEAMING') {
-      // Closed stainless steel door while steaming
       const doorGrad = ctx.createLinearGradient(dr.x, dr.y, dr.x, dr.y + dr.h);
-      doorGrad.addColorStop(0, '#c8d0d6');
+      doorGrad.addColorStop(0, '#cfd6dc');
       doorGrad.addColorStop(0.5, '#99a3ab');
       doorGrad.addColorStop(1, '#758088');
       ctx.fillStyle = doorGrad;
     } else if (drawer.status === 'BURNT_OUT') {
-      ctx.fillStyle = '#3d2f2b';
+      ctx.fillStyle = '#3d2a24';
     } else {
-      ctx.fillStyle = snapshot.upgrades.copper_tray ? '#dfbe99' : '#e4eaee';
+      ctx.fillStyle = snapshot.upgrades.copper_tray ? '#dfbe99' : '#e6ecf0';
     }
     ctx.fill();
-    ctx.strokeStyle = drawer.status === 'READY_TO_SCRAPE'
-      ? drawer.quality === 'OVERCOOKED' ? '#e68b2e' : '#2ecc71'
-      : drawer.status === 'BURNT_OUT'
-        ? '#e03e2d'
-        : '#495259';
-    ctx.lineWidth = drawer.status === 'READY_TO_SCRAPE' || drawer.status === 'BURNT_OUT' ? 3 : 2;
+    ctx.strokeStyle =
+      drawer.status === 'READY_TO_SCRAPE'
+        ? drawer.quality === 'OVERCOOKED' ? '#e68b2e' : '#25b864'
+        : drawer.status === 'BURNT_OUT'
+          ? '#e03e2d'
+          : INK;
+    ctx.lineWidth = drawer.status === 'READY_TO_SCRAPE' || drawer.status === 'BURNT_OUT' ? 3 : 2.2;
     ctx.stroke();
 
-    // Inner tray content
     const cx = dr.x + dr.w * 0.5;
     const cy = dr.y + dr.h * 0.44;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
     if (drawer.status === 'STEAMING') {
-      // Heat glow + progress gauge
       const th = snapshot.steamThresholds;
       const ratio = Math.min(1, drawer.steamTime / th.overcookedEnd);
       const isPerfectZone = drawer.steamTime >= th.rawEnd && drawer.steamTime < th.perfectEnd;
       const isOverZone = drawer.steamTime >= th.perfectEnd;
 
-      ctx.fillStyle = isOverZone ? '#ff7638' : isPerfectZone ? '#59e083' : '#f7d06b';
       setFont(ctx, 14, '900');
-      const statusText = isOverZone ? '偏老！快拉出' : isPerfectZone ? '刚刚好！拉出' : '猛火蒸制中…';
-      ctx.fillText(statusText, cx, dr.y + 26);
+      drawOutlinedText(
+        ctx,
+        isOverZone ? '偏老！快拉出' : isPerfectZone ? '刚刚好！拉出' : '猛火蒸制中…',
+        cx,
+        dr.y + 26,
+        isOverZone ? '#ff7d52' : isPerfectZone ? '#6df59b' : '#ffe27a',
+        INK,
+        3
+      );
 
-      // Multi-zone progress bar
-      const gx = dr.x + 18;
+      const gx = dr.x + 16;
       const gy = dr.y + 44;
-      const gw = dr.w - 36;
+      const gw = dr.w - 32;
       const gh = 16;
       drawRoundRect(ctx, gx, gy, gw, gh, 8);
-      ctx.fillStyle = '#2b3033';
+      ctx.fillStyle = '#24292d';
       ctx.fill();
 
       const rawFrac = th.rawEnd / th.overcookedEnd;
       const perfFrac = th.perfectEnd / th.overcookedEnd;
-      ctx.fillStyle = 'rgba(247, 208, 107, 0.32)';
+      ctx.fillStyle = 'rgba(247, 208, 107, 0.34)';
       ctx.fillRect(gx + 2, gy + 2, (gw - 4) * rawFrac, gh - 4);
-      ctx.fillStyle = 'rgba(46, 204, 113, 0.42)';
+      ctx.fillStyle = 'rgba(46, 204, 113, 0.45)';
       ctx.fillRect(gx + 2 + (gw - 4) * rawFrac, gy + 2, (gw - 4) * (perfFrac - rawFrac), gh - 4);
-      ctx.fillStyle = 'rgba(231, 76, 60, 0.42)';
+      ctx.fillStyle = 'rgba(231, 76, 60, 0.45)';
       ctx.fillRect(gx + 2 + (gw - 4) * perfFrac, gy + 2, (gw - 4) * (1 - perfFrac), gh - 4);
 
       drawRoundRect(ctx, gx + 1, gy + 1, Math.max(6, (gw - 2) * ratio), gh - 2, 7);
       ctx.fillStyle = isOverZone ? '#e74c3c' : isPerfectZone ? '#2ecc71' : '#f5c242';
       ctx.fill();
 
-      // Tiny toppings badge row
-      this.drawMiniToppingsRow(ctx, drawer.toppings, cx, dr.y + 74);
+      this.drawMiniToppingsRow(ctx, drawer.toppings, cx, dr.y + 73);
     } else if (drawer.status === 'EMPTY') {
-      ctx.fillStyle = '#5a656e';
+      ctx.fillStyle = '#535e66';
       setFont(ctx, 13, '800');
       ctx.fillText(drawer.isPulledOut ? '空抽屉 · 点米浆' : '已合上 · 点开', cx, cy);
     } else if (drawer.status === 'POURING') {
       const p = drawer.pourDuration > 0 ? Math.min(1, drawer.pourTimer / drawer.pourDuration) : 1;
-      drawRoundRect(ctx, dr.x + 16, dr.y + 12, (dr.w - 32) * (0.3 + p * 0.7), dr.h - 42, 16);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      drawRoundRect(ctx, dr.x + 14, dr.y + 12, (dr.w - 28) * (0.3 + p * 0.7), dr.h - 42, 16);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
       ctx.fill();
       ctx.fillStyle = '#256651';
       setFont(ctx, 13, '800');
       ctx.fillText('灌米浆中…', cx, cy);
     } else if (drawer.status === 'BATTER_READY' || drawer.status === 'UNDERCOOKED_OUT') {
-      // Glossy rice batter sheet
-      drawRoundRect(ctx, dr.x + 14, dr.y + 10, dr.w - 28, dr.h - 38, 12);
+      drawRoundRect(ctx, dr.x + 12, dr.y + 10, dr.w - 24, dr.h - 38, 12);
       ctx.fillStyle = '#fffdf7';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(180, 190, 198, 0.8)';
+      ctx.strokeStyle = 'rgba(160, 172, 180, 0.85)';
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      this.drawToppingScatter(ctx, drawer.toppings, dr.x + 22, dr.y + 16, dr.w - 44, dr.h - 50);
+      this.drawToppingScatter(ctx, drawer.toppings, dr.x + 20, dr.y + 16, dr.w - 40, dr.h - 50);
 
-      ctx.fillStyle = drawer.status === 'UNDERCOOKED_OUT' ? '#c96f1b' : '#2b5e4b';
+      ctx.fillStyle = drawer.status === 'UNDERCOOKED_OUT' ? '#c96f1b' : '#1f5e48';
       setFont(ctx, 11, '800');
       const tip =
         drawer.status === 'UNDERCOOKED_OUT'
@@ -854,38 +1316,45 @@ export class GameRenderer {
           : drawer.toppings.length === 0
             ? '米浆就绪 · 加配料'
             : '点拉手推入开蒸';
-      ctx.fillText(tip, cx, dr.y + dr.h - 33);
+      ctx.fillText(tip, cx, dr.y + dr.h - 32);
     } else if (drawer.status === 'READY_TO_SCRAPE') {
       this.drawScrapeableSheet(ctx, dr, drawer, timeNow);
     } else if (drawer.status === 'BURNT_OUT') {
-      // Charred black rice sheet
-      drawRoundRect(ctx, dr.x + 14, dr.y + 10, dr.w - 28, dr.h - 38, 12);
+      drawRoundRect(ctx, dr.x + 12, dr.y + 10, dr.w - 24, dr.h - 38, 12);
       ctx.fillStyle = '#1f1916';
       ctx.fill();
       ctx.fillStyle = '#ff6b57';
-      setFont(ctx, 15, '900');
-      ctx.fillText('糊咗！拖/点垃圾桶', cx, cy);
+      setFont(ctx, 14, '900');
+      ctx.fillText('糊咗！点垃圾桶', cx, cy);
     }
 
-    // Top-left drawer label
-    ctx.fillStyle = drawer.status === 'BURNT_OUT' ? '#ff9d92' : '#3a4247';
-    setFont(ctx, 10, '800');
+    // Drawer number tag
+    ctx.fillStyle = drawer.status === 'BURNT_OUT' ? '#ff9d92' : '#333b42';
+    setFont(ctx, 10, '900');
     ctx.textAlign = 'left';
     ctx.fillText(`${idx + 1}号`, dr.x + 8, dr.y + 12);
 
-    // Metallic handle bar at bottom edge
+    // Warm wood-grip drawer handle
     const hr = getDrawerHandleRect(dLayout, drawer.isPulledOut);
     drawRoundRect(ctx, hr.x, hr.y, hr.w, hr.h, 6);
-    ctx.fillStyle = drawer.status === 'READY_TO_SCRAPE' ? '#258c55' : '#434c54';
+    const hg = ctx.createLinearGradient(0, hr.y, 0, hr.y + hr.h);
+    if (drawer.status === 'READY_TO_SCRAPE') {
+      hg.addColorStop(0, '#32ba6c');
+      hg.addColorStop(1, '#1a7a44');
+    } else {
+      hg.addColorStop(0, '#b57b3c');
+      hg.addColorStop(1, '#6e4318');
+    }
+    ctx.fillStyle = hg;
     ctx.fill();
-    ctx.strokeStyle = '#d4dde3';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.8;
     ctx.stroke();
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffffff';
-    setFont(ctx, 10, '800');
-    ctx.fillText(drawer.isPulledOut ? '推入' : '拉出', hr.x + hr.w * 0.5, hr.y + hr.h * 0.5 + 1);
+    ctx.fillStyle = '#fffaf0';
+    setFont(ctx, 10, '900');
+    ctx.fillText(drawer.isPulledOut ? '推入' : '拉出', hr.x + hr.w * 0.5, hr.y + hr.h * 0.5 + 0.5);
   }
 
   private drawScrapeableSheet(
@@ -895,25 +1364,22 @@ export class GameRenderer {
     timeNow: number
   ): void {
     const p = Math.max(0, Math.min(1, drawer.scrapeProgress));
-    const sheetLeft = dr.x + 14;
+    const sheetLeft = dr.x + 12;
     const sheetTop = dr.y + 10;
-    const fullW = dr.w - 28;
+    const fullW = dr.w - 24;
     const sheetH = dr.h - 40;
     const compressStart = sheetLeft + p * (fullW * 0.62);
     const remainW = Math.max(24, sheetLeft + fullW - compressStart);
 
-    // Remaining unfolded sheet
     drawRoundRect(ctx, compressStart, sheetTop, remainW, sheetH, 10);
     ctx.fillStyle = drawer.quality === 'OVERCOOKED' ? '#f5dca8' : '#fffdf4';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(150, 140, 120, 0.55)';
+    ctx.strokeStyle = 'rgba(140, 128, 108, 0.6)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // Toppings visible on remaining sheet
     this.drawToppingScatter(ctx, drawer.toppings, compressStart + 4, sheetTop + 6, Math.max(12, remainW - 8), sheetH - 12);
 
-    // Pleated folded rolls accumulating behind the scraper blade
     const rollCount = Math.min(4, Math.max(1, Math.ceil(p * 4)));
     if (p > 0.03) {
       for (let r = 0; r < rollCount; r += 1) {
@@ -922,21 +1388,28 @@ export class GameRenderer {
         drawRoundRect(ctx, rx, sheetTop + 4, 12, sheetH - 8, 6);
         ctx.fillStyle = drawer.quality === 'OVERCOOKED' ? '#e7c17c' : '#f7f1de';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(130, 118, 98, 0.6)';
+        ctx.strokeStyle = 'rgba(110, 96, 76, 0.65)';
         ctx.lineWidth = 1.2;
         ctx.stroke();
       }
     }
 
-    // Moving stainless steel scraper blade
+    // Wood-handled stainless steel scraper blade
     const bladeX = compressStart;
-    ctx.fillStyle = '#5c6670';
-    drawRoundRect(ctx, bladeX - 4, sheetTop - 4, 8, sheetH + 8, 3);
+    drawRoundRect(ctx, bladeX - 4, sheetTop - 3, 8, sheetH + 6, 3);
+    ctx.fillStyle = '#6c7782';
     ctx.fill();
-    ctx.fillStyle = '#d8e0e6';
-    ctx.fillRect(bladeX - 1, sheetTop - 2, 3, sheetH + 4);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = '#e6edf2';
+    ctx.fillRect(bladeX - 1, sheetTop - 1, 3, sheetH + 2);
+    // Tiny wood grip at top of blade
+    drawRoundRect(ctx, bladeX - 8, sheetTop - 8, 16, 7, 3);
+    ctx.fillStyle = '#a86c34';
+    ctx.fill();
+    ctx.stroke();
 
-    // Animated swipe-right cue arrow
     const pulseX = Math.sin(timeNow * 8) * 5;
     ctx.textAlign = 'center';
     ctx.fillStyle = drawer.quality === 'OVERCOOKED' ? '#9a4f00' : '#0f6b3a';
@@ -944,7 +1417,7 @@ export class GameRenderer {
     ctx.fillText(
       p > 0.05 ? `刮肠 ${Math.round(p * 100)}% →` : '向右刮 →',
       dr.x + dr.w * 0.5 + pulseX,
-      dr.y + dr.h - 33
+      dr.y + dr.h - 32
     );
   }
 
@@ -991,10 +1464,13 @@ export class GameRenderer {
       drawRoundRect(ctx, x, cy - size * 0.5, size, size, 4);
       ctx.fillStyle = getToppingColor(t);
       ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
       ctx.fillStyle = t === 'egg' ? '#4a3200' : '#ffffff';
-      setFont(ctx, 10, '800');
+      setFont(ctx, 10, '900');
       ctx.textAlign = 'center';
-      ctx.fillText(getToppingLabel(t), x + size * 0.5, cy + 1);
+      ctx.fillText(getToppingLabel(t), x + size * 0.5, cy + 0.5);
       x += size + gap;
     }
   }
@@ -1011,69 +1487,77 @@ export class GameRenderer {
     const { cx, cy, radius } = pLayout;
 
     ctx.save();
-    if (dimmed) ctx.globalAlpha = 0.32;
+    if (dimmed) ctx.globalAlpha = 0.3;
 
-    // Selection halo
     if (isSelected) {
       ctx.beginPath();
       ctx.arc(cx, cy, radius + 7, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(245, 191, 61, 0.35)';
+      ctx.fillStyle = 'rgba(245, 191, 61, 0.36)';
       ctx.fill();
-      ctx.strokeStyle = '#e5a93c';
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#ffd15c';
+      ctx.lineWidth = 3.2;
       ctx.stroke();
     }
 
-    // Drop shadow
+    // Realistic countertop drop shadow ellipse
     ctx.beginPath();
-    ctx.ellipse(cx, cy + 4, radius, radius * 0.92, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(44, 36, 30, 0.16)';
+    ctx.ellipse(cx + 2, cy + 6, radius + 2, radius * 0.94, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(30, 36, 42, 0.28)';
     ctx.fill();
 
-    // Blue-and-white porcelain rim
+    // Ornate blue-and-white porcelain plate
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.fillStyle = '#fcfcfa';
+    ctx.fillStyle = '#fcfcf9';
     ctx.fill();
-    ctx.strokeStyle = '#255299';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
     ctx.stroke();
 
-    // Decorative blue dashes around rim
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius - 3, 0, Math.PI * 2);
+    ctx.strokeStyle = '#255299';
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+
     ctx.save();
-    ctx.strokeStyle = 'rgba(37, 82, 153, 0.45)';
+    ctx.strokeStyle = 'rgba(37, 82, 153, 0.5)';
     ctx.lineWidth = 2;
     ctx.setLineDash([6, 6]);
     ctx.beginPath();
-    ctx.arc(cx, cy, radius - 6, 0, Math.PI * 2);
+    ctx.arc(cx, cy, radius - 8, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
 
-    // Inner recessed dish
     ctx.beginPath();
-    ctx.arc(cx, cy, radius - 11, 0, Math.PI * 2);
-    ctx.fillStyle = '#f2f5f8';
+    ctx.arc(cx, cy, radius - 13, 0, Math.PI * 2);
+    const dishGrad = ctx.createRadialGradient(cx - 8, cy - 8, 2, cx, cy, radius - 13);
+    dishGrad.addColorStop(0, '#ffffff');
+    dishGrad.addColorStop(1, '#e6ecf2');
+    ctx.fillStyle = dishGrad;
     ctx.fill();
 
     if (plate.status === 'EMPTY') {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#8b99ad';
-      setFont(ctx, 11, '700');
-      ctx.fillText(`空碟 ${idx + 1}`, cx, cy);
+      ctx.fillStyle = '#73859e';
+      setFont(ctx, 11, '800');
+      ctx.fillText(`青花碟 ${idx + 1}`, cx, cy);
     } else {
       this.drawPlatedRollGraphic(ctx, cx, cy, plate);
-      // Status badge below plate
-      const badgeText = plate.hasSauce ? '已淋豉油 · 可上菜' : '待淋豉油';
+      const badgeText = plate.hasSauce ? '已淋豉油 · 上菜' : '待淋豉油';
       const badgeBg = plate.hasSauce ? '#9c430e' : '#c93b2b';
-      drawRoundRect(ctx, cx - 50, cy + radius - 16, 100, 18, 6);
+      drawRoundRect(ctx, cx - 48, cy + radius - 15, 96, 18, 8);
       ctx.fillStyle = badgeBg;
       ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
       ctx.fillStyle = '#fffaf0';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      setFont(ctx, 10, '800');
-      ctx.fillText(badgeText, cx, cy + radius - 7);
+      setFont(ctx, 10, '900');
+      ctx.fillText(badgeText, cx, cy + radius - 6);
     }
 
     ctx.restore();
@@ -1081,9 +1565,8 @@ export class GameRenderer {
 
   private drawPlatedRollGraphic(ctx: CanvasRenderingContext2D, cx: number, cy: number, plate: PlateState): void {
     const rollColor = plate.quality === 'OVERCOOKED' ? '#e7c687' : '#fffdf4';
-    const rollStroke = plate.quality === 'OVERCOOKED' ? '#c29246' : '#c8c3b2';
+    const rollStroke = plate.quality === 'OVERCOOKED' ? '#a67632' : '#bfb9a8';
 
-    // 3 plump glossy rice noodle rolls
     for (let i = -1; i <= 1; i += 1) {
       drawRoundRect(ctx, cx - 31, cy - 18 + i * 14, 62, 13, 6);
       ctx.fillStyle = rollColor;
@@ -1091,23 +1574,19 @@ export class GameRenderer {
       ctx.strokeStyle = rollStroke;
       ctx.lineWidth = 1.5;
       ctx.stroke();
-
-      // Glossy highlight strip
-      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.fillStyle = 'rgba(255,255,255,0.68)';
       ctx.fillRect(cx - 24, cy - 15 + i * 14, 48, 3);
     }
 
-    // Sweet soy sauce amber glaze sheen when SAUCED
     if (plate.hasSauce) {
       ctx.fillStyle = 'rgba(138, 55, 10, 0.56)';
       drawRoundRect(ctx, cx - 28, cy - 20, 56, 40, 14);
       ctx.fill();
-      ctx.fillStyle = 'rgba(242, 174, 61, 0.45)';
+      ctx.fillStyle = 'rgba(242, 174, 61, 0.48)';
       ctx.fillRect(cx - 20, cy - 10, 38, 3);
       ctx.fillRect(cx - 16, cy + 4, 34, 3);
     }
 
-    // Visible mini topping badges at top edge
     this.drawMiniToppingsRow(ctx, plate.toppings, cx, cy - 28);
   }
 
@@ -1122,17 +1601,15 @@ export class GameRenderer {
     ctx.save();
     ctx.translate(pos.x, pos.y);
 
-    // Urgent warning ring
     const pulse = 0.5 + 0.5 * Math.sin(state.timeNow * 14);
     ctx.beginPath();
     ctx.arc(0, 0, 26 + pulse * 5, 0, Math.PI * 2);
-    ctx.strokeStyle = state.snapshot.slapMode ? '#ffeb3b' : 'rgba(229, 57, 53, 0.75)';
-    ctx.lineWidth = state.snapshot.slapMode ? 3.5 : 2;
+    ctx.strokeStyle = state.snapshot.slapMode ? '#ffeb3b' : 'rgba(229, 57, 53, 0.78)';
+    ctx.lineWidth = state.snapshot.slapMode ? 3.5 : 2.2;
     ctx.stroke();
 
     ctx.rotate(facing);
 
-    // Twitching legs
     ctx.strokeStyle = '#3b1e0e';
     ctx.lineWidth = 2.2;
     for (let i = -1; i <= 1; i += 1) {
@@ -1146,7 +1623,6 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    // Iconic "twin ponytail" antennae!
     ctx.strokeStyle = '#2d1407';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -1156,230 +1632,372 @@ export class GameRenderer {
     ctx.quadraticCurveTo(28, 16 - wiggle, 38, 22 - wiggle);
     ctx.stroke();
 
-    // Glossy brown body carapace
     ctx.beginPath();
     ctx.ellipse(0, 0, 17, 10, 0, 0, Math.PI * 2);
     ctx.fillStyle = '#5c2a12';
     ctx.fill();
-    ctx.strokeStyle = '#291106';
+    ctx.strokeStyle = INK;
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(255, 220, 180, 0.32)';
+    ctx.fillStyle = 'rgba(255, 220, 180, 0.34)';
     ctx.beginPath();
     ctx.ellipse(-2, -3, 10, 3, 0, 0, Math.PI * 2);
     ctx.fill();
-
     ctx.restore();
 
-    // Label tag above roach
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#fffaf0';
-    drawRoundRect(ctx, pos.x - 30, pos.y - 38, 60, 16, 5);
-    ctx.fillStyle = state.snapshot.slapMode ? '#c93b2b' : 'rgba(44,36,30,0.8)';
+    drawRoundRect(ctx, pos.x - 30, pos.y - 38, 60, 16, 6);
+    ctx.fillStyle = state.snapshot.slapMode ? '#c93b2b' : 'rgba(35, 27, 21, 0.86)';
     ctx.fill();
     ctx.fillStyle = '#fffaf0';
-    setFont(ctx, 10, '800');
+    setFont(ctx, 10, '900');
     ctx.fillText(state.snapshot.slapMode ? '拍佢!!' : '双马尾', pos.x, pos.y - 30);
   }
 
+  // Diegetic countertop kitchenware stations (NO flat white card buttons!)
   private drawBottomTray(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
     const { layout, juice, snapshot } = state;
 
     for (let i = 0; i < layout.tools.length; i += 1) {
       const btn = layout.tools[i];
       const scale = juice.getBounceScale(`tool_${btn.id}`);
-      const isSlapActive = btn.id === 'slipper' && snapshot.slapMode;
-      const isRoachAlert = btn.id === 'slipper' && snapshot.cockroach.active && !snapshot.slapMode;
-      const pulse = isRoachAlert ? 0.5 + 0.5 * Math.sin(state.timeNow * 14) : 0;
-
-      ctx.save();
       const cx = btn.rect.x + btn.rect.w * 0.5;
       const cy = btn.rect.y + btn.rect.h * 0.5;
+
+      ctx.save();
       ctx.translate(cx, cy);
       ctx.scale(scale.sx, scale.sy);
       ctx.translate(-cx, -cy);
 
-      // Button bevel shadow
-      drawRoundRect(ctx, btn.rect.x, btn.rect.y + 4, btn.rect.w, btn.rect.h, 14);
-      ctx.fillStyle = '#0e241d';
-      ctx.fill();
-
-      // Main card face
-      drawRoundRect(ctx, btn.rect.x, btn.rect.y, btn.rect.w, btn.rect.h, 14);
-      ctx.fillStyle = isSlapActive
-        ? '#ffe875'
-        : isRoachAlert
-          ? '#ffd4cf'
-          : btn.id === 'trash'
-            ? '#495259'
-            : '#fff9ec';
-      ctx.fill();
-      ctx.strokeStyle = isSlapActive
-        ? '#e03e2d'
-        : isRoachAlert
-          ? `rgba(229, 57, 53, ${0.55 + pulse * 0.45})`
-          : '#2c241e';
-      ctx.lineWidth = isSlapActive || isRoachAlert ? 3.5 : 2;
-      ctx.stroke();
-
-      // Draw crisp vector icon
-      this.drawToolIcon(ctx, btn, cx, cy - 12);
-
-      // Tool name label
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = btn.id === 'trash' ? '#f5f7f8' : '#2c241e';
-      setFont(ctx, 13, '800');
-      ctx.fillText(btn.shortLabel, cx, btn.rect.y + btn.rect.h - 20);
-
-      // Mini sublabel for clarity
-      ctx.fillStyle = btn.id === 'trash' ? '#cdd5db' : '#736557';
-      setFont(ctx, 9, '700');
-      const sub = btn.id === 'batter' && snapshot.upgrades.stone_mill
-        ? '自动灌浆'
-        : btn.id === 'sauce' && snapshot.upgrades.head_soy
-          ? '头抽+3'
-          : btn.id === 'slipper'
-            ? isSlapActive ? '点蟑螂拍!' : '拍双马尾'
-            : btn.label;
-      ctx.fillText(sub.slice(0, 6), cx, btn.rect.y + btn.rect.h - 8);
+      if (btn.id === 'batter') {
+        this.drawBatterStation(ctx, btn, snapshot.upgrades.stone_mill);
+      } else if (btn.id === 'egg' || btn.id === 'meat' || btn.id === 'lettuce' || btn.id === 'scallion') {
+        this.drawGastronormPan(ctx, btn);
+      } else if (btn.id === 'sauce') {
+        this.drawSauceStation(ctx, btn, snapshot.upgrades.head_soy);
+      } else if (btn.id === 'slipper') {
+        this.drawSlipperStation(ctx, btn, snapshot.slapMode, snapshot.cockroach.active, state.timeNow);
+      } else if (btn.id === 'trash') {
+        this.drawTrashChute(ctx, btn);
+      }
 
       ctx.restore();
     }
   }
 
-  private drawToolIcon(ctx: CanvasRenderingContext2D, btn: ToolButtonLayout, cx: number, cy: number): void {
-    const id: ToolId = btn.id;
-    ctx.save();
-    ctx.translate(cx, cy);
+  private drawNameplate(ctx: CanvasRenderingContext2D, cx: number, y: number, text: string, bg = '#2b2420'): void {
+    const w = Math.max(46, text.length * 12 + 14);
+    drawRoundRect(ctx, cx - w * 0.5, y, w, 17, 6);
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 244, 214, 0.72)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fffaf0';
+    setFont(ctx, 10, '900');
+    ctx.fillText(text, cx, y + 9);
+  }
 
-    if (id === 'batter') {
-      // Wooden bucket with white rice batter
-      ctx.fillStyle = '#c48f5a';
-      drawRoundRect(ctx, -20, -10, 40, 28, 6);
-      ctx.fill();
-      ctx.strokeStyle = '#5e3d1e';
-      ctx.lineWidth = 2;
-      ctx.stroke();
+  private drawBatterStation(ctx: CanvasRenderingContext2D, btn: ToolButtonLayout, autoMill: boolean): void {
+    const r = btn.rect;
+    const cx = r.x + r.w * 0.5;
+    const cy = r.y + r.h * 0.44;
+
+    // Counter shadow
+    ctx.beginPath();
+    ctx.ellipse(cx + 2, cy + 20, 38, 12, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(30, 36, 42, 0.28)';
+    ctx.fill();
+
+    // Wooden/stone rice-batter vat body
+    drawRoundRect(ctx, cx - 34, cy - 16, 68, 38, 10);
+    const wood = ctx.createLinearGradient(cx - 34, 0, cx + 34, 0);
+    wood.addColorStop(0, '#7a4f28');
+    wood.addColorStop(0.45, '#bf8952');
+    wood.addColorStop(1, '#6e4520');
+    ctx.fillStyle = wood;
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Iron barrel hoop
+    ctx.fillStyle = '#474f57';
+    ctx.fillRect(cx - 33, cy + 6, 66, 5);
+
+    // Vat rim & creamy white rice milk surface
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 14, 34, 12, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#a87442';
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 14, 28, 8.5, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#fffdf8';
+    ctx.fill();
+
+    // Resting stainless steel ladle across the vat rim
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - 2, cy - 14);
+    ctx.lineTo(cx + 30, cy - 30);
+    ctx.stroke();
+    ctx.strokeStyle = '#dde5eb';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(cx - 2, cy - 14);
+    ctx.lineTo(cx + 30, cy - 30);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx - 4, cy - 13, 6.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#cfd8df';
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    this.drawNameplate(ctx, cx, r.y + r.h - 19, autoMill ? '米浆·自动' : '米浆', autoMill ? '#1e6b52' : '#2b2420');
+  }
+
+  private drawGastronormPan(ctx: CanvasRenderingContext2D, btn: ToolButtonLayout): void {
+    const r = btn.rect;
+    const cx = r.x + r.w * 0.5;
+    const px = r.x + 3;
+    const py = r.y + 4;
+    const pw = r.w - 6;
+    const ph = r.h - 24;
+
+    // Outer recessed stainless steel pan flange
+    drawRoundRect(ctx, px, py, pw, ph, 10);
+    const rim = ctx.createLinearGradient(px, py, px, py + ph);
+    rim.addColorStop(0, '#eef3f6');
+    rim.addColorStop(1, '#7c8791');
+    ctx.fillStyle = rim;
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    // Inner dark recessed cavity
+    drawRoundRect(ctx, px + 6, py + 6, pw - 12, ph - 12, 6);
+    ctx.fillStyle = '#40484f';
+    ctx.fill();
+    ctx.strokeStyle = '#252a2e';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Brimming detailed comic food pile inside the steel pan
+    const fcx = px + pw * 0.5;
+    const fcy = py + ph * 0.5;
+    if (btn.id === 'egg') {
+      const eggs = [
+        [-14, -4, -0.35],
+        [14, -5, 0.3],
+        [0, 6, 0.08],
+      ];
+      for (let i = 0; i < eggs.length; i += 1) {
+        ctx.save();
+        ctx.translate(fcx + eggs[i][0], fcy + eggs[i][1]);
+        ctx.rotate(eggs[i][2]);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 12, 15, 0, 0, Math.PI * 2);
+        ctx.fillStyle = i === 2 ? '#ffecc2' : '#ebc691';
+        ctx.fill();
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.restore();
+      }
+      // Glossy golden yolk peeking
       ctx.beginPath();
-      ctx.ellipse(0, -10, 20, 7, 0, 0, Math.PI * 2);
-      ctx.fillStyle = '#fffdf8';
-      ctx.fill();
-      ctx.stroke();
-    } else if (id === 'egg') {
-      ctx.beginPath();
-      ctx.ellipse(-6, 4, 12, 15, -0.2, 0, Math.PI * 2);
-      ctx.fillStyle = '#f2d3a8';
-      ctx.fill();
-      ctx.strokeStyle = '#73502b';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.ellipse(10, 2, 11, 14, 0.25, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffeec9';
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(8, 1, 5, 0, Math.PI * 2);
+      ctx.arc(fcx + 2, fcy + 5, 6.5, 0, Math.PI * 2);
       ctx.fillStyle = '#f7a928';
       ctx.fill();
-    } else if (id === 'meat') {
-      // Steel bowl of minced pork
-      ctx.beginPath();
-      ctx.arc(0, 4, 20, 0, Math.PI);
-      ctx.fillStyle = '#9aa3aa';
-      ctx.fill();
-      ctx.strokeStyle = '#3f474d';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#b56700';
+      ctx.lineWidth = 1.2;
       ctx.stroke();
+    } else if (btn.id === 'meat') {
+      ctx.fillStyle = '#8f3828';
       ctx.beginPath();
-      ctx.ellipse(0, 2, 19, 10, 0, 0, Math.PI * 2);
-      ctx.fillStyle = '#b8533b';
+      ctx.ellipse(fcx, fcy + 2, 31, 18, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#d9816b';
+      for (let i = 0; i < 14; i += 1) {
+        const mx = fcx + (((i * 29) % 44) - 22);
+        const my = fcy + (((i * 19) % 24) - 12);
+        ctx.beginPath();
+        ctx.arc(mx, my, 4.5 + (i % 2) * 1.5, 0, Math.PI * 2);
+        ctx.fillStyle = i % 3 === 0 ? '#d9816b' : i % 2 === 0 ? '#b8533b' : '#9c3e2c';
+        ctx.fill();
+      }
+    } else if (btn.id === 'lettuce') {
       for (let i = -2; i <= 2; i += 1) {
         ctx.beginPath();
-        ctx.arc(i * 6, (i % 2) * 3, 3.5, 0, Math.PI * 2);
+        ctx.ellipse(fcx + i * 10, fcy + (Math.abs(i) % 2) * 3, 14, 16, i * 0.25, 0, Math.PI * 2);
+        ctx.fillStyle = i % 2 === 0 ? '#39964c' : '#63bf62';
         ctx.fill();
+        ctx.strokeStyle = '#1f5e2c';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
       }
-    } else if (id === 'lettuce') {
-      ctx.fillStyle = '#3b944f';
-      for (let i = -1; i <= 1; i += 1) {
+      ctx.beginPath();
+      ctx.ellipse(fcx, fcy + 4, 12, 10, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#8ede73';
+      ctx.fill();
+    } else if (btn.id === 'scallion') {
+      for (let i = 0; i < 16; i += 1) {
+        const sx = fcx + (((i * 23) % 46) - 23);
+        const sy = fcy + (((i * 17) % 24) - 12);
         ctx.beginPath();
-        ctx.ellipse(i * 10, 2 - Math.abs(i) * 2, 13, 15, i * 0.35, 0, Math.PI * 2);
+        ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+        ctx.fillStyle = i % 2 === 0 ? '#2b8a3e' : '#51bd60';
         ctx.fill();
-      }
-      ctx.fillStyle = '#78cc6b';
-      ctx.beginPath();
-      ctx.ellipse(0, 5, 11, 11, 0, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (id === 'scallion') {
-      ctx.beginPath();
-      ctx.arc(0, 4, 19, 0, Math.PI);
-      ctx.fillStyle = '#e8ecf0';
-      ctx.fill();
-      ctx.strokeStyle = '#4e5961';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      for (let i = 0; i < 9; i += 1) {
-        const ax = -11 + (i % 3) * 11 + ((i > 4 ? 1 : -1) * 2);
-        const ay = -2 + Math.floor(i / 3) * 6;
         ctx.beginPath();
-        ctx.arc(ax, ay, 4.2, 0, Math.PI * 2);
-        ctx.fillStyle = i % 2 === 0 ? '#2e8540' : '#58b863';
+        ctx.arc(sx, sy, 2, 0, Math.PI * 2);
+        ctx.fillStyle = '#c5f2b3';
         ctx.fill();
       }
-    } else if (id === 'sauce') {
-      // Classic Cantonese sweet soy teapot
-      drawRoundRect(ctx, -14, -6, 28, 26, 10);
-      ctx.fillStyle = '#733012';
-      ctx.fill();
-      ctx.strokeStyle = '#3b1505';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      // Spout
-      ctx.strokeStyle = '#733012';
-      ctx.lineWidth = 6;
+    }
+
+    this.drawNameplate(ctx, cx, r.y + r.h - 19, btn.shortLabel);
+  }
+
+  private drawSauceStation(ctx: CanvasRenderingContext2D, btn: ToolButtonLayout, headSoy: boolean): void {
+    const r = btn.rect;
+    const cx = r.x + r.w * 0.5;
+    const cy = r.y + r.h * 0.44;
+
+    ctx.beginPath();
+    ctx.ellipse(cx + 2, cy + 20, 28, 10, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(30, 36, 42, 0.28)';
+    ctx.fill();
+
+    // Retro teapot spout
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 9;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx + 12, cy + 4);
+    ctx.lineTo(cx + 28, cy - 14);
+    ctx.stroke();
+    ctx.strokeStyle = '#733012';
+    ctx.lineWidth = 5.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + 12, cy + 4);
+    ctx.lineTo(cx + 28, cy - 14);
+    ctx.stroke();
+
+    // Glossy ceramic soy teapot body
+    drawRoundRect(ctx, cx - 22, cy - 14, 44, 34, 14);
+    const sg = ctx.createLinearGradient(cx - 22, 0, cx + 22, 0);
+    sg.addColorStop(0, '#4f1e09');
+    sg.addColorStop(0.4, '#8f3f19');
+    sg.addColorStop(1, '#542009');
+    ctx.fillStyle = sg;
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Lid knob
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 14, 12, 5, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#c93b2b';
+    ctx.fill();
+    ctx.stroke();
+
+    // Red-and-gold Cantonese 头抽 label
+    drawRoundRect(ctx, cx - 14, cy - 4, 28, 16, 4);
+    ctx.fillStyle = '#f5c242';
+    ctx.fill();
+    ctx.strokeStyle = '#8c1f14';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = '#7a190e';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    setFont(ctx, 10, '900');
+    ctx.fillText('头抽', cx, cy + 4.5);
+
+    this.drawNameplate(ctx, cx, r.y + r.h - 19, headSoy ? '甜豉油+3' : '甜豉油', headSoy ? '#8c3b0e' : '#2b2420');
+  }
+
+  private drawSlipperStation(
+    ctx: CanvasRenderingContext2D,
+    btn: ToolButtonLayout,
+    slapMode: boolean,
+    roachActive: boolean,
+    timeNow: number
+  ): void {
+    const r = btn.rect;
+    const cx = r.x + r.w * 0.5;
+    const cy = r.y + r.h * 0.42;
+
+    if (slapMode || roachActive) {
+      const pulse = 0.5 + 0.5 * Math.sin(timeNow * 14);
       ctx.beginPath();
-      ctx.moveTo(10, 4);
-      ctx.lineTo(22, -8);
-      ctx.stroke();
-      // Label diamond
-      ctx.fillStyle = '#f2bf49';
-      drawRoundRect(ctx, -9, 1, 18, 12, 3);
+      ctx.ellipse(cx, cy, 38 + pulse * 4, 28 + pulse * 4, 0, 0, Math.PI * 2);
+      ctx.fillStyle = slapMode ? 'rgba(255, 224, 92, 0.48)' : `rgba(235, 58, 48, ${0.22 + pulse * 0.25})`;
       ctx.fill();
-      ctx.fillStyle = '#6e2307';
-      setFont(ctx, 8, '900');
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('豉油', 0, 7);
-    } else if (id === 'slipper') {
-      this.drawFlipFlop(ctx, 0, 0, 0.9, -0.35);
-    } else if (id === 'trash') {
-      drawRoundRect(ctx, -14, -8, 28, 28, 4);
-      ctx.fillStyle = '#7b8790';
-      ctx.fill();
-      ctx.strokeStyle = '#2d353b';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = '#5c6670';
-      drawRoundRect(ctx, -18, -14, 36, 7, 3);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = '#cbd2d6';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-6, -1);
-      ctx.lineTo(-6, 13);
-      ctx.moveTo(0, -1);
-      ctx.lineTo(0, 13);
-      ctx.moveTo(6, -1);
-      ctx.lineTo(6, 13);
+      ctx.strokeStyle = slapMode ? '#e5a93c' : '#e03e2d';
+      ctx.lineWidth = 2.6;
       ctx.stroke();
     }
 
-    ctx.restore();
+    // Subtle counter shadow
+    ctx.beginPath();
+    ctx.ellipse(cx + 2, cy + 16, 26, 9, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(30, 36, 42, 0.25)';
+    ctx.fill();
+
+    this.drawFlipFlop(ctx, cx, cy, 1.12, -0.4);
+    this.drawNameplate(
+      ctx,
+      cx,
+      r.y + r.h - 19,
+      slapMode ? '拍蟑螂中!' : roachActive ? '快拿起!' : '人字拖',
+      slapMode || roachActive ? '#c93b2b' : '#2b2420'
+    );
+  }
+
+  private drawTrashChute(ctx: CanvasRenderingContext2D, btn: ToolButtonLayout): void {
+    const r = btn.rect;
+    const cx = r.x + r.w * 0.5;
+    const px = r.x + 8;
+    const py = r.y + 6;
+    const pw = r.w - 16;
+    const ph = r.h - 26;
+
+    // Integrated brushed stainless counter trash chute
+    drawRoundRect(ctx, px, py, pw, ph, 10);
+    const rim = ctx.createLinearGradient(px, py, px, py + ph);
+    rim.addColorStop(0, '#cfd8df');
+    rim.addColorStop(1, '#58636d');
+    ctx.fillStyle = rim;
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Dark recessed angled opening
+    drawRoundRect(ctx, px + 8, py + 8, pw - 16, ph - 16, 7);
+    ctx.fillStyle = '#1b1f24';
+    ctx.fill();
+    ctx.strokeStyle = '#3b434b';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Subtle slanted steel flap reflection
+    ctx.fillStyle = 'rgba(180, 194, 206, 0.16)';
+    ctx.fillRect(px + 11, py + 11, pw - 22, 8);
+
+    this.drawNameplate(ctx, cx, r.y + r.h - 19, '垃圾桶', '#3b444c');
   }
 
   private drawFlipFlop(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, rot: number): void {
@@ -1388,20 +2006,22 @@ export class GameRenderer {
     ctx.rotate(rot);
     ctx.scale(scale, scale);
 
-    // Red-white-blue Guangdong classic flip-flop sole
     ctx.beginPath();
     ctx.ellipse(0, 0, 13, 21, 0, 0, Math.PI * 2);
     ctx.fillStyle = '#2b5bb5';
     ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
     ctx.beginPath();
     ctx.ellipse(0, -2, 10, 16, 0, 0, Math.PI * 2);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
     ctx.strokeStyle = '#c93b2b';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.2;
     ctx.stroke();
 
-    // Red Y-strap
     ctx.strokeStyle = '#d93829';
     ctx.lineWidth = 4;
     ctx.lineCap = 'round';
@@ -1411,7 +2031,6 @@ export class GameRenderer {
     ctx.moveTo(0, -11);
     ctx.lineTo(9, 6);
     ctx.stroke();
-
     ctx.restore();
   }
 
@@ -1483,14 +2102,7 @@ export class GameRenderer {
       const omt = 1 - t;
       const x = omt * omt * c.startX + 2 * omt * t * c.controlX + t * t * c.targetX;
       const y = omt * omt * c.startY + 2 * omt * t * c.controlY + t * t * c.targetY;
-
-      ctx.beginPath();
-      ctx.arc(x, y, 9, 0, Math.PI * 2);
-      ctx.fillStyle = '#f7c948';
-      ctx.fill();
-      ctx.strokeStyle = '#9f6a0c';
-      ctx.lineWidth = 2;
-      ctx.stroke();
+      drawCoinIcon(ctx, x, y, 9);
     }
   }
 
@@ -1500,7 +2112,8 @@ export class GameRenderer {
     for (let i = 0; i < juice.popups.length; i += 1) {
       const pop = juice.popups[i];
       const frac = pop.life / pop.maxLife;
-      const popScale = frac < 0.14 ? 0.65 + (frac / 0.14) * 0.5 : frac < 0.25 ? 1.15 - ((frac - 0.14) / 0.11) * 0.15 : 1.0;
+      const popScale =
+        frac < 0.14 ? 0.65 + (frac / 0.14) * 0.5 : frac < 0.25 ? 1.15 - ((frac - 0.14) / 0.11) * 0.15 : 1.0;
       const alpha = frac > 0.65 ? Math.max(0, (1 - frac) / 0.35) : 1;
 
       ctx.save();
@@ -1508,12 +2121,7 @@ export class GameRenderer {
       ctx.translate(pop.x, pop.y);
       ctx.scale(popScale, popScale);
       setFont(ctx, pop.fontSize, '900');
-      ctx.strokeStyle = pop.strokeColor;
-      ctx.lineWidth = 4;
-      ctx.lineJoin = 'round';
-      ctx.strokeText(pop.text, 0, 0);
-      ctx.fillStyle = pop.color;
-      ctx.fillText(pop.text, 0, 0);
+      drawOutlinedText(ctx, pop.text, 0, 0, pop.color, pop.strokeColor, 4);
       ctx.restore();
     }
   }
@@ -1523,57 +2131,78 @@ export class GameRenderer {
     const x = (STAGE_WIDTH - w) * 0.5;
     const y = debugOpen ? 448 : 532;
     drawRoundRect(ctx, x, y, w, 24, 12);
-    ctx.fillStyle = 'rgba(44, 36, 30, 0.9)';
+    ctx.fillStyle = 'rgba(35, 27, 21, 0.92)';
     ctx.fill();
+    ctx.strokeStyle = 'rgba(245, 214, 140, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffe596';
     setFont(ctx, 12, '800');
-    ctx.fillText(hint, STAGE_WIDTH * 0.5, y + 12);
+    ctx.fillText(hint, STAGE_WIDTH * 0.5, y + 12.5);
   }
 
   private drawTitleOverlay(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
     const { layout, snapshot } = state;
 
-    ctx.fillStyle = 'rgba(22, 34, 28, 0.72)';
+    ctx.fillStyle = 'rgba(24, 16, 12, 0.68)';
     ctx.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
 
+    // Warm wood/brick arcade signboard frame
     const card = layout.titleCard;
-    drawRoundRect(ctx, card.x, card.y, card.w, card.h, 20);
-    ctx.fillStyle = '#fff9ec';
+    drawRoundRect(ctx, card.x, card.y + 6, card.w, card.h, 22);
+    ctx.fillStyle = 'rgba(18, 12, 8, 0.45)';
     ctx.fill();
-    ctx.strokeStyle = '#1e6b52';
+
+    drawRoundRect(ctx, card.x, card.y, card.w, card.h, 22);
+    const frameGrad = ctx.createLinearGradient(0, card.y, 0, card.y + card.h);
+    frameGrad.addColorStop(0, '#c68c4c');
+    frameGrad.addColorStop(1, '#784a20');
+    ctx.fillStyle = frameGrad;
+    ctx.fill();
+    ctx.strokeStyle = INK;
     ctx.lineWidth = 4;
     ctx.stroke();
 
-    // Red vintage stamp badge
-    drawRoundRect(ctx, card.x + card.w * 0.5 - 66, card.y + 24, 132, 26, 13);
+    // Inner cream signboard panel
+    drawRoundRect(ctx, card.x + 12, card.y + 12, card.w - 24, card.h - 24, 16);
+    ctx.fillStyle = '#fff8e7';
+    ctx.fill();
+    ctx.strokeStyle = '#5c3614';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Red-and-gold Cantonese arcade header stamp
+    drawRoundRect(ctx, card.x + card.w * 0.5 - 74, card.y + 28, 148, 28, 14);
     ctx.fillStyle = '#c93b2b';
     ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.stroke();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#fffaf0';
-    setFont(ctx, 13, '800');
-    ctx.fillText('广州西关老字号', card.x + card.w * 0.5, card.y + 37);
+    ctx.fillStyle = '#ffe596';
+    setFont(ctx, 13, '900');
+    ctx.fillText('广州西关老字号', card.x + card.w * 0.5, card.y + 42.5);
 
-    // Game title
-    ctx.fillStyle = '#1e6b52';
+    // Bold comic title
     setFont(ctx, 42, '900');
-    ctx.fillText('骑楼拉肠档', card.x + card.w * 0.5, card.y + 92);
+    drawOutlinedText(ctx, '骑楼拉肠档', card.x + card.w * 0.5, card.y + 98, '#1e6b52', '#fff8e7', 2);
 
-    ctx.fillStyle = '#6b5642';
-    setFont(ctx, 14, '700');
-    ctx.fillText('热辣辣蒸一屉 · 记住睇实「走青」!', card.x + card.w * 0.5, card.y + 132);
+    ctx.fillStyle = '#6b4d32';
+    setFont(ctx, 14, '800');
+    ctx.fillText('热辣辣蒸一屉 · 睇实红叉「走青」!', card.x + card.w * 0.5, card.y + 138);
 
-    // Short rules box
-    const rx = card.x + 22;
-    const ry = card.y + 158;
-    const rw = card.w - 44;
+    // Rules panel
+    const rx = card.x + 26;
+    const ry = card.y + 162;
+    const rw = card.w - 52;
     const rh = 196;
     drawRoundRect(ctx, rx, ry, rw, rh, 14);
-    ctx.fillStyle = '#f5ead2';
+    ctx.fillStyle = '#f2e4c4';
     ctx.fill();
-    ctx.strokeStyle = '#d4bc8c';
+    ctx.strokeStyle = '#c9a975';
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -1581,36 +2210,33 @@ export class GameRenderer {
       '1. 点【米浆】灌浆 → 加蛋/肉/菜/葱',
       '2. 推入抽屉开蒸，绿色【刚刚好】拉出',
       '3. 在抽屉上 向右刮 → 卷成滑嫩肠粉',
-      '4. 淋【甜豉油】后递给客人（红字走青莫放葱）',
-      '5. 双马尾用【人字拖】拍，走数大叔直接点捉!',
+      '4. 淋【甜豉油】递给客人（红叉走青莫放葱）',
+      '5. 双马尾用【人字拖】拍，走数大叔直接捉!',
     ];
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#3b2e22';
-    setFont(ctx, 13, '700');
+    ctx.fillStyle = '#362619';
+    setFont(ctx, 12.5, '700');
     for (let i = 0; i < rules.length; i += 1) {
-      ctx.fillText(rules[i], rx + 16, ry + 32 + i * 33);
+      ctx.fillText(rules[i], rx + 14, ry + 32 + i * 33);
     }
 
-    // Current save summary if returning player
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#8a621c';
-    setFont(ctx, 13, '800');
-    ctx.fillText(`当前：第 ${snapshot.day} 天  ·  金币 ${snapshot.coins}`, card.x + card.w * 0.5, card.y + 372);
+    ctx.fillStyle = '#8a5612';
+    setFont(ctx, 13, '900');
+    ctx.fillText(`当前：第 ${snapshot.day} 天  ·  金币 ${snapshot.coins}`, card.x + card.w * 0.5, card.y + 379);
 
-    // Start CTA button
     const btn = layout.titleStartBtn;
     drawRoundRect(ctx, btn.x, btn.y + 5, btn.w, btn.h, 16);
     ctx.fillStyle = '#124232';
     ctx.fill();
     drawRoundRect(ctx, btn.x, btn.y, btn.w, btn.h, 16);
-    ctx.fillStyle = '#1e6b52';
+    ctx.fillStyle = '#1e7355';
     ctx.fill();
-    ctx.strokeStyle = '#f5d07a';
+    ctx.strokeStyle = '#f7d06b';
     ctx.lineWidth = 3;
     ctx.stroke();
-    ctx.fillStyle = '#fffaf0';
     setFont(ctx, 24, '900');
-    ctx.fillText('开始营业', btn.x + btn.w * 0.5, btn.y + btn.h * 0.5 + 1);
+    drawOutlinedText(ctx, '开始营业', btn.x + btn.w * 0.5, btn.y + btn.h * 0.5 + 1, '#fffaf0', INK, 3);
   }
 
   private drawSettlementOverlay(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
@@ -1618,40 +2244,49 @@ export class GameRenderer {
     const sum: SettlementSummary | null = snapshot.settlement;
     if (!sum) return;
 
-    ctx.fillStyle = 'rgba(20, 30, 24, 0.8)';
+    ctx.fillStyle = 'rgba(22, 16, 12, 0.78)';
     ctx.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
 
     const card = layout.settlementCard;
-    drawRoundRect(ctx, card.x, card.y, card.w, card.h, 20);
-    ctx.fillStyle = '#fff9ec';
+    drawRoundRect(ctx, card.x, card.y, card.w, card.h, 22);
+    const frameGrad = ctx.createLinearGradient(0, card.y, 0, card.y + card.h);
+    frameGrad.addColorStop(0, '#c68c4c');
+    frameGrad.addColorStop(1, '#784a20');
+    ctx.fillStyle = frameGrad;
     ctx.fill();
-    ctx.strokeStyle = '#1e6b52';
+    ctx.strokeStyle = INK;
     ctx.lineWidth = 4;
     ctx.stroke();
 
-    // Header
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#1e6b52';
-    setFont(ctx, 24, '900');
-    ctx.fillText(`第 ${sum.day} 天收档结算`, card.x + card.w * 0.5, card.y + 34);
-
-    // Summary stats box
-    const sr = layout.settlementSummaryRect;
-    drawRoundRect(ctx, sr.x, sr.y, sr.w, sr.h, 14);
-    ctx.fillStyle = '#f5ead2';
+    drawRoundRect(ctx, card.x + 10, card.y + 10, card.w - 20, card.h - 20, 16);
+    ctx.fillStyle = '#fff8e7';
     ctx.fill();
-    ctx.strokeStyle = '#d4bc8c';
+    ctx.strokeStyle = '#5c3614';
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Rating stamp
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#1e6b52';
+    setFont(ctx, 23, '900');
+    ctx.fillText(`第 ${sum.day} 天收档结算`, card.x + card.w * 0.5, card.y + 36);
+
+    const sr = layout.settlementSummaryRect;
+    drawRoundRect(ctx, sr.x, sr.y, sr.w, sr.h, 14);
+    ctx.fillStyle = '#f2e4c4';
+    ctx.fill();
+    ctx.strokeStyle = '#c9a975';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
     drawRoundRect(ctx, sr.x + sr.w - 68, sr.y + 12, 54, 54, 12);
     ctx.fillStyle = sum.rating === 'S' ? '#d98a1c' : sum.rating === 'A' ? '#1e6b52' : '#8a5a3c';
     ctx.fill();
-    ctx.fillStyle = '#fffaf0';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.stroke();
     setFont(ctx, 30, '900');
-    ctx.fillText(sum.rating, sr.x + sr.w - 41, sr.y + 40);
+    drawOutlinedText(ctx, sum.rating, sr.x + sr.w - 41, sr.y + 40, '#fffaf0', INK, 3);
 
     const rows = [
       `营业收入：+${sum.revenue}  小费：+${sum.tips}`,
@@ -1661,19 +2296,17 @@ export class GameRenderer {
       `当前持有金币：${snapshot.coins}（目标 ${sum.targetCoins}${sum.targetMet ? ' 已达标' : ''}）`,
     ];
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#3b2e22';
+    ctx.fillStyle = '#362619';
     setFont(ctx, 13, '700');
     for (let i = 0; i < rows.length; i += 1) {
       ctx.fillText(rows[i], sr.x + 14, sr.y + 24 + i * 26);
     }
 
-    // Upgrade section label
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#6e4e18';
-    setFont(ctx, 13, '800');
+    ctx.fillStyle = '#7a4f16';
+    setFont(ctx, 13, '900');
     ctx.fillText('— 升级档口神器 —', card.x + card.w * 0.5, sr.y + sr.h + 13);
 
-    // 4 upgrade cards
     for (let i = 0; i < layout.settlementUpgrades.length; i += 1) {
       const ul = layout.settlementUpgrades[i];
       const def = GAME_CONFIG.upgrades.find((u) => u.id === ul.id) || GAME_CONFIG.upgrades[0];
@@ -1683,8 +2316,8 @@ export class GameRenderer {
       drawRoundRect(ctx, ul.cardRect.x, ul.cardRect.y, ul.cardRect.w, ul.cardRect.h, 12);
       ctx.fillStyle = owned ? '#e3f2e8' : '#ffffff';
       ctx.fill();
-      ctx.strokeStyle = owned ? '#2b8a57' : canAfford ? '#e5a93c' : '#cfc5b4';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = owned ? '#2b8a57' : canAfford ? '#d99824' : '#cfc2ae';
+      ctx.lineWidth = 2.2;
       ctx.stroke();
 
       ctx.textAlign = 'left';
@@ -1692,41 +2325,41 @@ export class GameRenderer {
       setFont(ctx, 15, '800');
       ctx.fillText(def.name, ul.cardRect.x + 12, ul.cardRect.y + 23);
 
-      ctx.fillStyle = '#695b4e';
+      ctx.fillStyle = '#695848';
       setFont(ctx, 12, '600');
       ctx.fillText(def.shortDesc, ul.cardRect.x + 12, ul.cardRect.y + 45);
 
-      // Buy button
       const br = ul.buyBtnRect;
       drawRoundRect(ctx, br.x, br.y, br.w, br.h, 10);
       ctx.fillStyle = owned ? '#2b8a57' : canAfford ? '#d98a1c' : '#b8b0a4';
       ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
       ctx.textAlign = 'center';
       ctx.fillStyle = '#fffaf0';
-      setFont(ctx, 13, '800');
+      setFont(ctx, 13, '900');
       ctx.fillText(owned ? '已拥有' : `${def.cost}金`, br.x + br.w * 0.5, br.y + br.h * 0.5 + 1);
     }
 
-    // Next day button
     const nb = layout.settlementNextBtn;
     drawRoundRect(ctx, nb.x, nb.y + 4, nb.w, nb.h, 14);
     ctx.fillStyle = '#124232';
     ctx.fill();
     drawRoundRect(ctx, nb.x, nb.y, nb.w, nb.h, 14);
-    ctx.fillStyle = '#1e6b52';
+    ctx.fillStyle = '#1e7355';
     ctx.fill();
     ctx.strokeStyle = '#f5d07a';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.6;
     ctx.stroke();
-    ctx.fillStyle = '#fffaf0';
     setFont(ctx, 19, '900');
-    ctx.fillText(`开始第 ${sum.day + 1} 天`, nb.x + nb.w * 0.5, nb.y + nb.h * 0.5 + 1);
+    drawOutlinedText(ctx, `开始第 ${sum.day + 1} 天`, nb.x + nb.w * 0.5, nb.y + nb.h * 0.5 + 1, '#fffaf0', INK, 3);
   }
 
   private drawDebugPanel(ctx: CanvasRenderingContext2D, layout: GameLayout): void {
     const dp = layout.debugPanel;
     drawRoundRect(ctx, dp.x, dp.y, dp.w, dp.h, 12);
-    ctx.fillStyle = 'rgba(22, 24, 28, 0.92)';
+    ctx.fillStyle = 'rgba(26, 22, 18, 0.92)';
     ctx.fill();
     ctx.strokeStyle = '#f2bd36';
     ctx.lineWidth = 2;
@@ -1763,10 +2396,10 @@ export class GameRenderer {
           ? 478
           : 526;
     drawRoundRect(ctx, x, y, w, 28, 14);
-    ctx.fillStyle = 'rgba(28, 30, 32, 0.92)';
+    ctx.fillStyle = 'rgba(28, 24, 20, 0.94)';
     ctx.fill();
     ctx.strokeStyle = '#e5a93c';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.6;
     ctx.stroke();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1781,8 +2414,7 @@ export class GameRenderer {
     ctx.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#fffaf0';
     setFont(ctx, 26, '900');
-    ctx.fillText('暂停中', STAGE_WIDTH * 0.5, STAGE_HEIGHT * 0.5);
+    drawOutlinedText(ctx, '暂停中', STAGE_WIDTH * 0.5, STAGE_HEIGHT * 0.5, '#fffaf0', INK, 4);
   }
 }
