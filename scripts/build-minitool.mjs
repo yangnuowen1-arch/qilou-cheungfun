@@ -7,11 +7,26 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
 const distDir = path.join(projectRoot, 'dist');
-const publicManifestPath = path.join(projectRoot, 'public', 'assets', 'manifest.json');
+const publicAssetsDir = path.join(projectRoot, 'public', 'assets');
+const publicManifestPath = path.join(publicAssetsDir, 'manifest.json');
 const distAssetsDir = path.join(distDir, 'assets');
 const distManifestPath = path.join(distAssetsDir, 'manifest.json');
 const releaseDir = path.join(projectRoot, 'release');
 const zipPath = path.join(releaseDir, 'qilou-cheungfun.zip');
+
+const ALLOWED_ASSET_EXTENSIONS = new Set([
+  '.json',
+  '.webp',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.svg',
+  '.mp3',
+  '.wav',
+  '.ogg',
+  '.m4a',
+]);
 
 const DIST_INDEX_HTML = `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -90,6 +105,50 @@ function assertOutputExists() {
   }
 }
 
+function copyAssetsRecursive(srcDir, dstDir) {
+  if (!fs.existsSync(srcDir)) return { count: 0, bytes: 0 };
+  fs.mkdirSync(dstDir, { recursive: true });
+  let count = 0;
+  let bytes = 0;
+  const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.name === '.DS_Store') continue;
+    const srcPath = path.join(srcDir, entry.name);
+    const dstPath = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      const sub = copyAssetsRecursive(srcPath, dstPath);
+      count += sub.count;
+      bytes += sub.bytes;
+      continue;
+    }
+    const ext = path.extname(entry.name).toLowerCase();
+    if (!ALLOWED_ASSET_EXTENSIONS.has(ext)) {
+      console.log(`[minitool] Skipped non-whitelisted asset: ${path.relative(projectRoot, srcPath)}`);
+      continue;
+    }
+    fs.copyFileSync(srcPath, dstPath);
+    count += 1;
+    bytes += fs.statSync(dstPath).size;
+  }
+  return { count, bytes };
+}
+
+function measureSpritesDir(spritesDir) {
+  if (!fs.existsSync(spritesDir)) return { count: 0, bytes: 0 };
+  let count = 0;
+  let bytes = 0;
+  const entries = fs.readdirSync(spritesDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isFile() || entry.name === '.DS_Store') continue;
+    const ext = path.extname(entry.name).toLowerCase();
+    if (ext === '.webp' || ext === '.png' || ext === '.jpg' || ext === '.jpeg') {
+      count += 1;
+      bytes += fs.statSync(path.join(spritesDir, entry.name)).size;
+    }
+  }
+  return { count, bytes };
+}
+
 function main() {
   if (!fs.existsSync(distDir)) {
     throw new Error(`dist directory not found: ${distDir}. Run vite build first.`);
@@ -97,6 +156,11 @@ function main() {
 
   ensureCssBundle();
   assertOutputExists();
+
+  if (fs.existsSync(publicAssetsDir)) {
+    const copied = copyAssetsRecursive(publicAssetsDir, distAssetsDir);
+    console.log(`[minitool] Synced public/assets/ -> dist/assets/ (${copied.count} files, ${copied.bytes} bytes)`);
+  }
 
   if (!fs.existsSync(distManifestPath)) {
     fs.mkdirSync(distAssetsDir, { recursive: true });
@@ -112,6 +176,9 @@ function main() {
       console.log('[minitool] Generated dist/assets/manifest.json');
     }
   }
+
+  const spriteStats = measureSpritesDir(path.join(distAssetsDir, 'sprites'));
+  console.log(`[minitool] Sprites bundled: ${spriteStats.count} files, ${spriteStats.bytes} bytes (${(spriteStats.bytes / 1024).toFixed(1)} KiB)`);
 
   const distIndexPath = path.join(distDir, 'index.html');
   fs.writeFileSync(distIndexPath, DIST_INDEX_HTML, 'utf8');

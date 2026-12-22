@@ -1,7 +1,203 @@
 {
   "version": 1,
   "name": "qilou-cheungfun",
-  "description": "Reserved local asset manifest for future hand-drawn art and audio assets.",
-  "images": {},
+  "description": "Hand-drawn Cantonese comic sprites cut from source sheet into RGBA WebP.",
+  "images": {
+    "hud_calendar": {
+      "path": "./assets/sprites/hud_calendar.webp",
+      "width": 79,
+      "height": 89
+    },
+    "upgrade_stone_mill": {
+      "path": "./assets/sprites/upgrade_stone_mill.webp",
+      "width": 70,
+      "height": 89
+    },
+    "upgrade_copper_tray": {
+      "path": "./assets/sprites/upgrade_copper_tray.webp",
+      "width": 78,
+      "height": 73
+    },
+    "upgrade_head_soy": {
+      "path": "./assets/sprites/upgrade_head_soy.webp",
+      "width": 54,
+      "height": 71
+    },
+    "upgrade_arcade_fan": {
+      "path": "./assets/sprites/upgrade_arcade_fan.webp",
+      "width": 58,
+      "height": 82
+    },
+    "cust_grandpa": {
+      "path": "./assets/sprites/cust_grandpa.webp",
+      "width": 72,
+      "height": 91
+    },
+    "cust_auntie": {
+      "path": "./assets/sprites/cust_auntie.webp",
+      "width": 69,
+      "height": 95
+    },
+    "cust_office": {
+      "path": "./assets/sprites/cust_office.webp",
+      "width": 62,
+      "height": 94
+    },
+    "cust_student": {
+      "path": "./assets/sprites/cust_student.webp",
+      "width": 51,
+      "height": 84
+    },
+    "cust_girl": {
+      "path": "./assets/sprites/cust_girl.webp",
+      "width": 52,
+      "height": 92
+    },
+    "cust_landlady": {
+      "path": "./assets/sprites/cust_landlady.webp",
+      "width": 83,
+      "height": 95
+    },
+    "cust_runner": {
+      "path": "./assets/sprites/cust_runner.webp",
+      "width": 64,
+      "height": 96
+    },
+    "event_roach_crawl": {
+      "path": "./assets/sprites/event_roach_crawl.webp",
+      "width": 59,
+      "height": 60
+    },
+    "event_roach_fly": {
+      "path": "./assets/sprites/event_roach_fly.webp",
+      "width": 47,
+      "height": 43
+    },
+    "chef_idle": {
+      "path": "./assets/sprites/chef_idle.webp",
+      "width": 65,
+      "height": 80
+    },
+    "chef_cook": {
+      "path": "./assets/sprites/chef_cook.webp",
+      "width": 77,
+      "height": 79
+    },
+    "chef_proud": {
+      "path": "./assets/sprites/chef_proud.webp",
+      "width": 78,
+      "height": 80
+    },
+    "chef_sweat": {
+      "path": "./assets/sprites/chef_sweat.webp",
+      "width": 75,
+      "height": 78
+    },
+    "tool_scraper": {
+      "path": "./assets/sprites/tool_scraper.webp",
+      "width": 44,
+      "height": 46
+    },
+    "tray_empty": {
+      "path": "./assets/sprites/tray_empty.webp",
+      "width": 84,
+      "height": 54
+    },
+    "tray_pouring": {
+      "path": "./assets/sprites/tray_pouring.webp",
+      "width": 84,
+      "height": 78
+    },
+    "tray_batter": {
+      "path": "./assets/sprites/tray_batter.webp",
+      "width": 84,
+      "height": 54
+    },
+    "tray_burnt": {
+      "path": "./assets/sprites/tray_burnt.webp",
+      "width": 91,
+      "height": 51
+    },
+    "plate_empty": {
+      "path": "./assets/sprites/plate_empty.webp",
+      "width": 68,
+      "height": 45
+    },
+    "plate_plain": {
+      "path": "./assets/sprites/plate_plain.webp",
+      "width": 66,
+      "height": 44
+    },
+    "plate_sauced_scallion": {
+      "path": "./assets/sprites/plate_sauced_scallion.webp",
+      "width": 66,
+      "height": 44
+    },
+    "plate_sauced_nosc": {
+      "path": "./assets/sprites/plate_sauced_nosc.webp",
+      "width": 65,
+      "height": 45
+    },
+    "plate_egg_meat": {
+      "path": "./assets/sprites/plate_egg_meat.webp",
+      "width": 65,
+      "height": 45
+    },
+    "plate_meat_lettuce": {
+      "path": "./assets/sprites/plate_meat_lettuce.webp",
+      "width": 65,
+      "height": 46
+    },
+    "tool_batter": {
+      "path": "./assets/sprites/tool_batter.webp",
+      "width": 69,
+      "height": 86
+    },
+    "tool_egg": {
+      "path": "./assets/sprites/tool_egg.webp",
+      "width": 92,
+      "height": 82
+    },
+    "tool_meat": {
+      "path": "./assets/sprites/tool_meat.webp",
+      "width": 83,
+      "height": 72
+    },
+    "tool_lettuce": {
+      "path": "./assets/sprites/tool_lettuce.webp",
+      "width": 81,
+      "height": 61
+    },
+    "tool_scallion": {
+      "path": "./assets/sprites/tool_scallion.webp",
+      "width": 61,
+      "height": 48
+    },
+    "tool_sauce": {
+      "path": "./assets/sprites/tool_sauce.webp",
+      "width": 71,
+      "height": 68
+    },
+    "tool_slipper": {
+      "path": "./assets/sprites/tool_slipper.webp",
+      "width": 70,
+      "height": 54
+    },
+    "tool_trash": {
+      "path": "./assets/sprites/tool_trash.webp",
+      "width": 46,
+      "height": 82
+    },
+    "decor_signboard": {
+      "path": "./assets/sprites/decor_signboard.webp",
+      "width": 99,
+      "height": 45
+    },
+    "fx_slap_burst": {
+      "path": "./assets/sprites/fx_slap_burst.webp",
+      "width": 44,
+      "height": 40
+    }
+  },
   "audio": {}
 }

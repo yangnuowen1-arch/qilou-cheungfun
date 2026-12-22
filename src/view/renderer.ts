@@ -20,6 +20,14 @@ import {
   type StageTransform,
   type ToolButtonLayout,
 } from './layout';
+import { drawSpriteFit, type SpriteAtlas, type SpriteKey } from './spriteAtlas';
+
+export interface SlapFxState {
+  x: number;
+  y: number;
+  timer: number;
+  maxTimer: number;
+}
 
 export type DragKind = 'sauce' | 'plate' | 'scrape';
 
@@ -36,6 +44,7 @@ export interface RenderContextState {
   layout: GameLayout;
   transform: StageTransform;
   juice: JuiceManager;
+  sprites: SpriteAtlas;
   muted: boolean;
   debugOpen: boolean;
   drag: ActiveDragState | null;
@@ -44,6 +53,8 @@ export interface RenderContextState {
   toastAlpha: number;
   timeNow: number;
   drawerPullAnim: [number, number];
+  chefProud: boolean;
+  slapFx: SlapFxState | null;
 }
 
 const FONT_STACK =
@@ -66,7 +77,7 @@ export function getCustomerVisualRect(slotLayout: CustomerSlotLayout, customer: 
   const shift = customer.fleeProgress * 110 * dir;
   const bob = Math.abs(Math.sin(customer.fleeProgress * Math.PI * 10)) * 5;
   return {
-    x: Math.max(8, Math.min(STAGE_WIDTH - base.w - 8, base.x + shift)),
+    x: Math.max(68, Math.min(STAGE_WIDTH - base.w - 8, base.x + shift)),
     y: base.y - bob,
     w: base.w,
     h: base.h,
@@ -221,13 +232,21 @@ export class GameRenderer {
     this.drawHud(ctx, state);
     this.drawMiddleBench(ctx, state);
     this.drawCockroach(ctx, state);
+    this.drawSlapFx(ctx, state);
     this.drawBottomTray(ctx, state);
     this.drawParticles(ctx, juice);
     this.drawDragPreview(ctx, state);
     this.drawFlyingCoins(ctx, juice);
     this.drawPopups(ctx, juice);
 
-    if ((snapshot.phase === 'PLAYING' || snapshot.phase === 'DAY_DRAINING') && snapshot.statusHint) {
+    // Deduplicate cockroach spawn text: popup already shows 「哇！双马尾来啦！」
+    const hideDuplicateRoachHint =
+      snapshot.cockroach.active && snapshot.statusHint.indexOf('双马尾') >= 0;
+    if (
+      (snapshot.phase === 'PLAYING' || snapshot.phase === 'DAY_DRAINING') &&
+      snapshot.statusHint &&
+      !hideDuplicateRoachHint
+    ) {
       this.drawStatusHint(ctx, snapshot.statusHint, state.debugOpen);
     }
 
@@ -385,66 +404,105 @@ export class GameRenderer {
     }
   }
 
+  private pickChefSpriteKey(snapshot: EngineSnapshot, chefProud: boolean): SpriteKey {
+    if (snapshot.cockroach.active) return 'chef_sweat';
+    for (let i = 0; i < 3; i += 1) {
+      const c = snapshot.customers[i];
+      if (c && c.state !== 'FLEEING' && c.maxPatience > 0 && c.patience / c.maxPatience < 0.25) {
+        return 'chef_sweat';
+      }
+    }
+    if (chefProud) return 'chef_proud';
+    if (
+      snapshot.drawers[0].status === 'STEAMING' ||
+      snapshot.drawers[1].status === 'STEAMING' ||
+      snapshot.drawers[0].status === 'READY_TO_SCRAPE' ||
+      snapshot.drawers[1].status === 'READY_TO_SCRAPE'
+    ) {
+      return 'chef_cook';
+    }
+    return 'chef_idle';
+  }
+
+  private pickCustomerSpriteKey(customer: CustomerEntity): SpriteKey {
+    if (customer.state === 'FLEEING' || customer.isRunner) return 'cust_runner';
+    if (customer.archetype === 'office') {
+      return customer.id % 2 === 0 ? 'cust_office' : 'cust_grandpa';
+    }
+    if (customer.archetype === 'auntie') {
+      return customer.id % 2 === 0 ? 'cust_auntie' : 'cust_landlady';
+    }
+    return customer.id % 2 === 0 ? 'cust_student' : 'cust_girl';
+  }
+
+  private pickPlateSpriteKey(plate: PlateState): SpriteKey {
+    if (plate.status === 'EMPTY') return 'plate_empty';
+    if (!plate.hasSauce) return 'plate_plain';
+    const hasEgg = plate.toppings.indexOf('egg') >= 0;
+    const hasMeat = plate.toppings.indexOf('meat') >= 0;
+    const hasLettuce = plate.toppings.indexOf('lettuce') >= 0;
+    const hasScallion = plate.toppings.indexOf('scallion') >= 0;
+    if (!hasScallion) return 'plate_sauced_nosc';
+    if (hasEgg && hasMeat) return 'plate_egg_meat';
+    if (hasMeat && hasLettuce) return 'plate_meat_lettuce';
+    return 'plate_sauced_scallion';
+  }
+
   private drawLeftPillarAndBoss(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
     const pillarBottom = state.layout.counterRect.y + 4;
-    // Peeking smiling Cantonese cheung-fun master mascot behind the pillar edge
     const bob = Math.sin(state.timeNow * 2.6) * 2.2;
-    const bx = 30;
-    const by = 186 + bob;
+    const chefImg = state.sprites.get(this.pickChefSpriteKey(state.snapshot, state.chefProud));
 
-    ctx.save();
-    // Shoulders in classic white tee + red/gold vest
-    drawRoundRect(ctx, bx - 12, by + 22, 34, 46, 12);
-    ctx.fillStyle = '#fff9ec';
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-    // Red-gold vest lapel
-    ctx.fillStyle = '#c93b2b';
-    ctx.beginPath();
-    ctx.moveTo(bx - 6, by + 24);
-    ctx.lineTo(bx + 12, by + 24);
-    ctx.lineTo(bx + 20, by + 64);
-    ctx.lineTo(bx - 10, by + 64);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#f5c242';
-    ctx.beginPath();
-    ctx.arc(bx + 10, by + 38, 2.5, 0, Math.PI * 2);
-    ctx.arc(bx + 10, by + 50, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Smiling head peeking right
-    ctx.beginPath();
-    ctx.arc(bx + 6, by + 6, 16, 0, Math.PI * 2);
-    ctx.fillStyle = '#f5c79e';
-    ctx.fill();
-    ctx.stroke();
-    // White chef bandana cap
-    ctx.fillStyle = '#fffaf0';
-    ctx.beginPath();
-    ctx.arc(bx + 6, by + 1, 16, Math.PI * 1.05, Math.PI * 1.95);
-    ctx.fill();
-    ctx.stroke();
-    // Eyes & happy brow
-    ctx.fillStyle = INK;
-    ctx.beginPath();
-    ctx.arc(bx + 12, by + 6, 2.1, 0, Math.PI * 2);
-    ctx.fill();
-    // Classic warm mustache
-    ctx.fillStyle = '#33241a';
-    ctx.beginPath();
-    ctx.ellipse(bx + 14, by + 12, 7, 3, 0.12, 0, Math.PI * 2);
-    ctx.fill();
-    // Cheery smile
-    ctx.strokeStyle = '#6e2d1e';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(bx + 11, by + 14, 4, 0.2, Math.PI * 0.85);
-    ctx.stroke();
-    ctx.restore();
+    if (!chefImg) {
+      // Vector fallback boss mascot behind pillar edge
+      const bx = 30;
+      const by = 186 + bob;
+      ctx.save();
+      drawRoundRect(ctx, bx - 12, by + 22, 34, 46, 12);
+      ctx.fillStyle = '#fff9ec';
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.fillStyle = '#c93b2b';
+      ctx.beginPath();
+      ctx.moveTo(bx - 6, by + 24);
+      ctx.lineTo(bx + 12, by + 24);
+      ctx.lineTo(bx + 20, by + 64);
+      ctx.lineTo(bx - 10, by + 64);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f5c242';
+      ctx.beginPath();
+      ctx.arc(bx + 10, by + 38, 2.5, 0, Math.PI * 2);
+      ctx.arc(bx + 10, by + 50, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(bx + 6, by + 6, 16, 0, Math.PI * 2);
+      ctx.fillStyle = '#f5c79e';
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fffaf0';
+      ctx.beginPath();
+      ctx.arc(bx + 6, by + 1, 16, Math.PI * 1.05, Math.PI * 1.95);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.arc(bx + 12, by + 6, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#33241a';
+      ctx.beginPath();
+      ctx.ellipse(bx + 14, by + 12, 7, 3, 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#6e2d1e';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(bx + 11, by + 14, 4, 0.2, Math.PI * 0.85);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Curved stone-brick arcade pillar down the left wall (x: 0..32)
     const pGrad = ctx.createLinearGradient(0, 0, 34, 0);
@@ -476,6 +534,14 @@ export class GameRenderer {
     ctx.moveTo(30, 0);
     ctx.lineTo(30, pillarBottom);
     ctx.stroke();
+
+    // Reactive hand-drawn boss mascot peeking cleanly above Slot 1's heart tube
+    if (chefImg) {
+      const chefBottomY = Math.min(162, state.layout.customers[0].patienceRect.y - 6);
+      ctx.save();
+      drawSpriteFit(ctx, chefImg, 29, chefBottomY + bob, 54, 68, 1);
+      ctx.restore();
+    }
   }
 
   private drawHud(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
@@ -483,57 +549,61 @@ export class GameRenderer {
 
     // 1. Top-Left Hanging Tear-Off DAY Calendar (3-tap debug hotspot)
     const cal = layout.dayHotspot;
+    const calImg = state.sprites.get('hud_calendar');
     ctx.save();
     ctx.translate(cal.x + cal.w * 0.5, cal.y + 4);
-    ctx.rotate(-0.085); // ~ -5 deg playful Shawarma tilt
+    ctx.rotate(-0.085); // ~ -5 deg playful tilt
 
-    // Hanging wire & nail
-    ctx.strokeStyle = '#332b24';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(-14, 2);
-    ctx.lineTo(0, -10);
-    ctx.lineTo(14, 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(0, -10, 3, 0, Math.PI * 2);
-    ctx.fillStyle = '#d4a64a';
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
+    if (calImg) {
+      drawSpriteFit(ctx, calImg, 0, 26, 62, 62, 0.5);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#261d17';
+      setFont(ctx, 25, '900');
+      ctx.fillText(`${snapshot.day}`, 0, 34);
+    } else {
+      // Hanging wire & nail fallback
+      ctx.strokeStyle = '#332b24';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-14, 2);
+      ctx.lineTo(0, -10);
+      ctx.lineTo(14, 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, -10, 3, 0, Math.PI * 2);
+      ctx.fillStyle = '#d4a64a';
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
 
-    // Curved paper drop shadow
-    drawRoundRect(ctx, -26, 4, 52, 50, 7);
-    ctx.fillStyle = 'rgba(20, 12, 8, 0.35)';
-    ctx.fill();
+      drawRoundRect(ctx, -26, 4, 52, 50, 7);
+      ctx.fillStyle = 'rgba(20, 12, 8, 0.35)';
+      ctx.fill();
+      drawRoundRect(ctx, -26, 1, 52, 49, 7);
+      ctx.fillStyle = '#fffdf7';
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      drawRoundRect(ctx, -26, 1, 52, 16, 6);
+      ctx.fillStyle = '#d93829';
+      ctx.fill();
+      ctx.fillRect(-25, 11, 50, 6);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
 
-    // White calendar sheet
-    drawRoundRect(ctx, -26, 1, 52, 49, 7);
-    ctx.fillStyle = '#fffdf7';
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-
-    // Bright red binding header
-    drawRoundRect(ctx, -26, 1, 52, 16, 6);
-    ctx.fillStyle = '#d93829';
-    ctx.fill();
-    ctx.fillRect(-25, 11, 50, 6);
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#fffaf0';
-    setFont(ctx, 10, '900');
-    ctx.fillText('DAY', 0, 9.5);
-
-    ctx.fillStyle = '#261d17';
-    setFont(ctx, 24, '900');
-    ctx.fillText(`${snapshot.day}`, 0, 33);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fffaf0';
+      setFont(ctx, 10, '900');
+      ctx.fillText('DAY', 0, 9.5);
+      ctx.fillStyle = '#261d17';
+      setFont(ctx, 24, '900');
+      ctx.fillText(`${snapshot.day}`, 0, 33);
+    }
     ctx.restore();
 
     // 2. Tilted Wooden Retro LED Timer Clock (1:30)
@@ -722,7 +792,7 @@ export class GameRenderer {
       const customer = snapshot.customers[i];
       if (!customer) continue;
       if (customer.state !== 'FLEEING') {
-        this.drawWaitingCustomer(ctx, slotLayout, customer, timeNow, snapshot.selectedPlate !== null);
+        this.drawWaitingCustomer(ctx, state.sprites, slotLayout, customer, timeNow, snapshot.selectedPlate !== null);
       }
     }
 
@@ -731,13 +801,14 @@ export class GameRenderer {
       const slotLayout = layout.customers[i];
       const customer = snapshot.customers[i];
       if (customer && customer.state === 'FLEEING') {
-        this.drawFleeingRunner(ctx, slotLayout, customer, timeNow);
+        this.drawFleeingRunner(ctx, state.sprites, slotLayout, customer, timeNow);
       }
     }
   }
 
   private drawWaitingCustomer(
     ctx: CanvasRenderingContext2D,
+    sprites: SpriteAtlas,
     slotLayout: CustomerSlotLayout,
     customer: CustomerEntity,
     timeNow: number,
@@ -747,147 +818,49 @@ export class GameRenderer {
     const isUrgent = ratio < 0.25;
     const jitterX = isUrgent ? Math.sin(timeNow * 42 + customer.slot * 2) * 2.5 : 0;
 
-    // 1. Expressive Shawarma-style comic customer bust
+    // 1. Hand-drawn Cantonese customer sprite (with comic vector fallback)
     const ar = slotLayout.avatarRect;
     const cx = ar.x + ar.w * 0.5 + jitterX;
     const bob = Math.sin(timeNow * 3.6 + customer.slot * 1.9) * 1.8;
-    const headY = ar.y + 24 + bob;
-    const shirtColors: Record<CustomerEntity['archetype'], string> = {
-      office: '#366294',
-      auntie: '#b04868',
-      student: '#3a8c67',
-      runner: '#d15a28',
-    };
+    const custImg = sprites.get(this.pickCustomerSpriteKey(customer));
 
-    ctx.save();
-    // Shoulders & collared torso
-    drawRoundRect(ctx, cx - 25, headY + 18, 50, Math.max(28, ar.y + ar.h - (headY + 16) + 4), 16);
-    ctx.fillStyle = shirtColors[customer.archetype];
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-
-    // Shirt collar detail
-    ctx.fillStyle = customer.archetype === 'office' ? '#f7f4ec' : 'rgba(255,255,255,0.28)';
-    ctx.beginPath();
-    ctx.moveTo(cx - 10, headY + 19);
-    ctx.lineTo(cx, headY + 30);
-    ctx.lineTo(cx + 10, headY + 19);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Neck
-    ctx.fillStyle = '#ebba91';
-    ctx.fillRect(cx - 6, headY + 12, 12, 10);
-
-    // Ears
-    ctx.beginPath();
-    ctx.arc(cx - 19, headY + 1, 5, 0, Math.PI * 2);
-    ctx.arc(cx + 19, headY + 1, 5, 0, Math.PI * 2);
-    ctx.fillStyle = '#f2c49b';
-    ctx.fill();
-    ctx.stroke();
-
-    // Expressive Head
-    ctx.beginPath();
-    ctx.ellipse(cx, headY, 19, 20, 0, 0, Math.PI * 2);
-    ctx.fillStyle = customer.mood === 'angry' ? '#de8676' : '#f7d2b2';
-    ctx.fill();
-    ctx.stroke();
-
-    // Archetype Hair / Hat / Scarf
-    ctx.fillStyle = customer.archetype === 'auntie' ? '#52342c' : '#241c18';
-    ctx.beginPath();
-    ctx.arc(cx, headY - 5, 19, Math.PI * 0.96, Math.PI * 2.04);
-    ctx.fill();
-    ctx.stroke();
-    if (customer.archetype === 'auntie') {
-      // Classic perm bun on top
-      ctx.beginPath();
-      ctx.arc(cx, headY - 23, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    } else if (customer.archetype === 'student') {
-      // Bright cap visor
-      drawRoundRect(ctx, cx - 18, headY - 17, 36, 7, 3);
-      ctx.fillStyle = '#2d7a5e';
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    // Large expressive comic eyes (white sclera + pupils)
-    if (customer.isRunner) {
-      ctx.fillStyle = '#18181b';
-      drawRoundRect(ctx, cx - 14, headY - 5, 12, 8, 2);
-      ctx.fill();
-      drawRoundRect(ctx, cx + 2, headY - 5, 12, 8, 2);
-      ctx.fill();
-      ctx.fillRect(cx - 2, headY - 3, 4, 2);
-      ctx.fillStyle = 'rgba(255,255,255,0.4)';
-      ctx.fillRect(cx - 12, headY - 4, 4, 2);
-      ctx.fillRect(cx + 4, headY - 4, 4, 2);
+    if (custImg) {
+      ctx.save();
+      if (customer.mood === 'angry') {
+        ctx.translate(cx, ar.y + ar.h + 4);
+        ctx.rotate(Math.sin(timeNow * 24) * 0.04);
+        drawSpriteFit(ctx, custImg, 0, bob, 78, ar.h + 6, 1);
+      } else {
+        drawSpriteFit(ctx, custImg, cx, ar.y + ar.h + 4 + bob, 78, ar.h + 6, 1);
+      }
+      ctx.restore();
     } else {
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.ellipse(cx - 7, headY - 1, 5, 5.5, 0, 0, Math.PI * 2);
-      ctx.ellipse(cx + 7, headY - 1, 5, 5.5, 0, 0, Math.PI * 2);
+      const headY = ar.y + 24 + bob;
+      const shirtColors: Record<CustomerEntity['archetype'], string> = {
+        office: '#366294',
+        auntie: '#b04868',
+        student: '#3a8c67',
+        runner: '#d15a28',
+      };
+      ctx.save();
+      drawRoundRect(ctx, cx - 25, headY + 18, 50, Math.max(28, ar.y + ar.h - (headY + 16) + 4), 16);
+      ctx.fillStyle = shirtColors[customer.archetype];
       ctx.fill();
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 2.4;
       ctx.stroke();
-
+      ctx.beginPath();
+      ctx.ellipse(cx, headY, 19, 20, 0, 0, Math.PI * 2);
+      ctx.fillStyle = customer.mood === 'angry' ? '#de8676' : '#f7d2b2';
+      ctx.fill();
+      ctx.stroke();
       ctx.fillStyle = INK;
       ctx.beginPath();
-      ctx.arc(cx - 6, headY - 0.5, 2.5, 0, Math.PI * 2);
-      ctx.arc(cx + 8, headY - 0.5, 2.5, 0, Math.PI * 2);
+      ctx.arc(cx - 6, headY - 1, 2.5, 0, Math.PI * 2);
+      ctx.arc(cx + 6, headY - 1, 2.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(cx - 5, headY - 2, 1, 0, Math.PI * 2);
-      ctx.arc(cx + 9, headY - 2, 1, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.restore();
     }
-
-    // Expressive eyebrows
-    ctx.strokeStyle = '#2c2019';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    if (customer.mood === 'angry' || isUrgent) {
-      ctx.moveTo(cx - 12, headY - 9);
-      ctx.lineTo(cx - 3, headY - 6);
-      ctx.moveTo(cx + 12, headY - 9);
-      ctx.lineTo(cx + 3, headY - 6);
-    } else {
-      ctx.moveTo(cx - 11, headY - 8);
-      ctx.lineTo(cx - 3, headY - 9);
-      ctx.moveTo(cx + 3, headY - 9);
-      ctx.lineTo(cx + 11, headY - 8);
-    }
-    ctx.stroke();
-
-    // Cute comic nose
-    ctx.strokeStyle = '#b07852';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.arc(cx + 1, headY + 5, 2.5, Math.PI * 0.2, Math.PI * 0.9);
-    ctx.stroke();
-
-    // Expressive mouth
-    ctx.strokeStyle = '#5c261c';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    if (customer.mood === 'angry' || isUrgent) {
-      ctx.arc(cx, headY + 14, 5, Math.PI * 1.15, Math.PI * 1.85);
-    } else if (customer.mood === 'happy') {
-      ctx.arc(cx, headY + 9, 5.5, 0.12, Math.PI - 0.12);
-    } else {
-      ctx.moveTo(cx - 4, headY + 12);
-      ctx.lineTo(cx + 4, headY + 12);
-    }
-    ctx.stroke();
-    ctx.restore();
 
     // 2. Vertical Heart-Tube Patience Meter (on customer's LEFT side)
     const pr = slotLayout.patienceRect;
@@ -1030,7 +1003,11 @@ export class GameRenderer {
       const ratio = customer.maxPatience > 0 ? Math.max(0, Math.min(1, customer.patience / customer.maxPatience)) : 0;
       const jitterX = ratio < 0.25 ? Math.sin(timeNow * 42 + customer.slot * 2) * 2.5 : 0;
       const cx = slotLayout.avatarRect.x + slotLayout.avatarRect.w * 0.5 + jitterX;
-      const bw = Math.min(138, slotLayout.areaRect.w + 8);
+      const text = customer.bubbleText;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      setFont(ctx, 10, '700');
+      const bw = Math.min(168, Math.max(88, Math.ceil(ctx.measureText(text).width) + 18));
       const bx = Math.max(6, Math.min(STAGE_WIDTH - bw - 6, cx - bw * 0.5));
       const by = layout.counterRect.y + 2;
       drawRoundRect(ctx, bx, by, bw, 18, 6);
@@ -1040,15 +1017,13 @@ export class GameRenderer {
       ctx.lineWidth = 1.3;
       ctx.stroke();
       ctx.fillStyle = '#fffaf0';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      setFont(ctx, 10, '700');
-      ctx.fillText(customer.bubbleText.slice(0, 11), bx + bw * 0.5, by + 9.5);
+      ctx.fillText(text, bx + bw * 0.5, by + 9.5, bw - 10);
     }
   }
 
   private drawFleeingRunner(
     ctx: CanvasRenderingContext2D,
+    sprites: SpriteAtlas,
     slotLayout: CustomerSlotLayout,
     customer: CustomerEntity,
     timeNow: number
@@ -1057,6 +1032,7 @@ export class GameRenderer {
     const cx = visual.x + visual.w * 0.5;
     const headY = visual.y + 22;
     const pulse = 0.5 + 0.5 * Math.sin(timeNow * 16);
+    const dir = customer.slot === 2 ? 1 : customer.slot === 0 ? -1 : 1;
 
     ctx.beginPath();
     ctx.arc(cx, headY + 12, 34 + pulse * 6, 0, Math.PI * 2);
@@ -1066,29 +1042,26 @@ export class GameRenderer {
     ctx.lineWidth = 2.6;
     ctx.stroke();
 
-    drawRoundRect(ctx, cx - 24, headY + 16, 48, 32, 12);
-    ctx.fillStyle = '#c84b28';
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(cx, headY, 18, 0, Math.PI * 2);
-    ctx.fillStyle = '#f2c49b';
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#1f1b18';
-    ctx.beginPath();
-    ctx.arc(cx, headY - 4, 18, Math.PI, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#111111';
-    ctx.fillRect(cx - 12, headY - 4, 10, 6);
-    ctx.fillRect(cx + 2, headY - 4, 10, 6);
-    ctx.fillRect(cx - 2, headY - 2, 4, 2);
-    ctx.fillStyle = '#2b2420';
-    ctx.fillRect(cx - 7, headY + 6, 14, 3);
+    const runnerImg = sprites.get('cust_runner');
+    if (runnerImg) {
+      ctx.save();
+      ctx.translate(cx, visual.y + visual.h + 4);
+      if (dir < 0) ctx.scale(-1, 1);
+      drawSpriteFit(ctx, runnerImg, 0, 0, 80, visual.h + 12, 1);
+      ctx.restore();
+    } else {
+      drawRoundRect(ctx, cx - 24, headY + 16, 48, 32, 12);
+      ctx.fillStyle = '#c84b28';
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, headY, 18, 0, Math.PI * 2);
+      ctx.fillStyle = '#f2c49b';
+      ctx.fill();
+      ctx.stroke();
+    }
 
     const bw = 166;
     const bh = 40;
@@ -1287,29 +1260,49 @@ export class GameRenderer {
 
       this.drawMiniToppingsRow(ctx, drawer.toppings, cx, dr.y + 73);
     } else if (drawer.status === 'EMPTY') {
-      ctx.fillStyle = '#535e66';
-      setFont(ctx, 13, '800');
-      ctx.fillText(drawer.isPulledOut ? '空抽屉 · 点米浆' : '已合上 · 点开', cx, cy);
+      const trayEmpty = state.sprites.get('tray_empty');
+      if (trayEmpty && drawer.isPulledOut) {
+        drawSpriteFit(ctx, trayEmpty, cx, cy + 4, dr.w - 30, dr.h - 32, 0.5);
+      }
+      const labelText = drawer.isPulledOut ? '空抽屉 · 点米浆' : '已合上 · 点开';
+      setFont(ctx, 11, '900');
+      const lw = Math.ceil(ctx.measureText(labelText).width) + 18;
+      const ly = dr.y + dr.h - 41;
+      drawRoundRect(ctx, cx - lw * 0.5, ly, lw, 18, 7);
+      ctx.fillStyle = 'rgba(38, 30, 24, 0.8)';
+      ctx.fill();
+      ctx.fillStyle = '#fffaf0';
+      ctx.fillText(labelText, cx, ly + 9.5);
     } else if (drawer.status === 'POURING') {
-      const p = drawer.pourDuration > 0 ? Math.min(1, drawer.pourTimer / drawer.pourDuration) : 1;
-      drawRoundRect(ctx, dr.x + 14, dr.y + 12, (dr.w - 28) * (0.3 + p * 0.7), dr.h - 42, 16);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-      ctx.fill();
-      ctx.fillStyle = '#256651';
-      setFont(ctx, 13, '800');
-      ctx.fillText('灌米浆中…', cx, cy);
+      const trayPour = state.sprites.get('tray_pouring');
+      if (trayPour) {
+        drawSpriteFit(ctx, trayPour, cx, cy - 2, dr.w - 28, dr.h - 24, 0.5);
+      } else {
+        const p = drawer.pourDuration > 0 ? Math.min(1, drawer.pourTimer / drawer.pourDuration) : 1;
+        drawRoundRect(ctx, dr.x + 14, dr.y + 12, (dr.w - 28) * (0.3 + p * 0.7), dr.h - 42, 16);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+        ctx.fill();
+      }
+      ctx.fillStyle = '#1f5e48';
+      setFont(ctx, 12, '900');
+      ctx.fillText('灌米浆中…', cx, dr.y + dr.h - 31);
     } else if (drawer.status === 'BATTER_READY' || drawer.status === 'UNDERCOOKED_OUT') {
-      drawRoundRect(ctx, dr.x + 12, dr.y + 10, dr.w - 24, dr.h - 38, 12);
-      ctx.fillStyle = '#fffdf7';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(160, 172, 180, 0.85)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      const trayBatter = state.sprites.get('tray_batter');
+      if (trayBatter) {
+        drawSpriteFit(ctx, trayBatter, cx, cy + 2, dr.w - 24, dr.h - 28, 0.5);
+      } else {
+        drawRoundRect(ctx, dr.x + 12, dr.y + 10, dr.w - 24, dr.h - 38, 12);
+        ctx.fillStyle = '#fffdf7';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(160, 172, 180, 0.85)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
 
-      this.drawToppingScatter(ctx, drawer.toppings, dr.x + 20, dr.y + 16, dr.w - 40, dr.h - 50);
+      this.drawToppingScatter(ctx, drawer.toppings, dr.x + 28, dr.y + 20, dr.w - 56, dr.h - 54);
 
       ctx.fillStyle = drawer.status === 'UNDERCOOKED_OUT' ? '#c96f1b' : '#1f5e48';
-      setFont(ctx, 11, '800');
+      setFont(ctx, 11, '900');
       const tip =
         drawer.status === 'UNDERCOOKED_OUT'
           ? '未熟！推回继续蒸'
@@ -1318,14 +1311,18 @@ export class GameRenderer {
             : '点拉手推入开蒸';
       ctx.fillText(tip, cx, dr.y + dr.h - 32);
     } else if (drawer.status === 'READY_TO_SCRAPE') {
-      this.drawScrapeableSheet(ctx, dr, drawer, timeNow);
+      this.drawScrapeableSheet(ctx, state.sprites, dr, drawer, timeNow);
     } else if (drawer.status === 'BURNT_OUT') {
-      drawRoundRect(ctx, dr.x + 12, dr.y + 10, dr.w - 24, dr.h - 38, 12);
-      ctx.fillStyle = '#1f1916';
-      ctx.fill();
-      ctx.fillStyle = '#ff6b57';
-      setFont(ctx, 14, '900');
-      ctx.fillText('糊咗！点垃圾桶', cx, cy);
+      const trayBurnt = state.sprites.get('tray_burnt');
+      if (trayBurnt) {
+        drawSpriteFit(ctx, trayBurnt, cx, cy, dr.w - 18, dr.h - 24, 0.5);
+      } else {
+        drawRoundRect(ctx, dr.x + 12, dr.y + 10, dr.w - 24, dr.h - 38, 12);
+        ctx.fillStyle = '#1f1916';
+        ctx.fill();
+      }
+      setFont(ctx, 13, '900');
+      drawOutlinedText(ctx, '糊咗！点垃圾桶', cx, dr.y + dr.h - 32, '#ff7d6b', INK, 3);
     }
 
     // Drawer number tag
@@ -1359,6 +1356,7 @@ export class GameRenderer {
 
   private drawScrapeableSheet(
     ctx: CanvasRenderingContext2D,
+    sprites: SpriteAtlas,
     dr: Rect,
     drawer: DrawerState,
     timeNow: number
@@ -1394,21 +1392,25 @@ export class GameRenderer {
       }
     }
 
-    // Wood-handled stainless steel scraper blade
+    // Hand-drawn metal scraper blade gliding across the tray (vector fallback)
     const bladeX = compressStart;
-    drawRoundRect(ctx, bladeX - 4, sheetTop - 3, 8, sheetH + 6, 3);
-    ctx.fillStyle = '#6c7782';
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-    ctx.fillStyle = '#e6edf2';
-    ctx.fillRect(bladeX - 1, sheetTop - 1, 3, sheetH + 2);
-    // Tiny wood grip at top of blade
-    drawRoundRect(ctx, bladeX - 8, sheetTop - 8, 16, 7, 3);
-    ctx.fillStyle = '#a86c34';
-    ctx.fill();
-    ctx.stroke();
+    const scraperImg = sprites.get('tool_scraper');
+    if (scraperImg) {
+      drawSpriteFit(ctx, scraperImg, bladeX + 4, sheetTop + sheetH * 0.5 - 6, 44, sheetH + 14, 0.5);
+    } else {
+      drawRoundRect(ctx, bladeX - 4, sheetTop - 3, 8, sheetH + 6, 3);
+      ctx.fillStyle = '#6c7782';
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = '#e6edf2';
+      ctx.fillRect(bladeX - 1, sheetTop - 1, 3, sheetH + 2);
+      drawRoundRect(ctx, bladeX - 8, sheetTop - 8, 16, 7, 3);
+      ctx.fillStyle = '#a86c34';
+      ctx.fill();
+      ctx.stroke();
+    }
 
     const pulseX = Math.sin(timeNow * 8) * 5;
     ctx.textAlign = 'center';
@@ -1488,6 +1490,53 @@ export class GameRenderer {
 
     ctx.save();
     if (dimmed) ctx.globalAlpha = 0.3;
+
+    const plateImg = state.sprites.get(this.pickPlateSpriteKey(plate));
+    if (plateImg) {
+      if (isSelected) {
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + 2, radius + 11, radius * 0.78 + 8, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(245, 191, 61, 0.36)';
+        ctx.fill();
+        ctx.strokeStyle = '#ffd15c';
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.ellipse(cx + 2, cy + 16, radius + 2, 16, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(30, 36, 42, 0.24)';
+      ctx.fill();
+      drawSpriteFit(ctx, plateImg, cx, cy, 126, 86, 0.5);
+      if (plate.status === 'EMPTY') {
+        const plateLabel = `青花碟 ${idx + 1}`;
+        setFont(ctx, 10, '800');
+        const pw = Math.ceil(ctx.measureText(plateLabel).width) + 16;
+        drawRoundRect(ctx, cx - pw * 0.5, cy + 27, pw, 18, 8);
+        ctx.fillStyle = 'rgba(38, 30, 24, 0.78)';
+        ctx.fill();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fffaf0';
+        ctx.fillText(plateLabel, cx, cy + 36.5);
+      } else {
+        this.drawMiniToppingsRow(ctx, plate.toppings, cx, cy - 34);
+        const badgeText = plate.hasSauce ? '已淋豉油 · 上菜' : '待淋豉油';
+        const badgeBg = plate.hasSauce ? '#9c430e' : '#c93b2b';
+        drawRoundRect(ctx, cx - 48, cy + 24, 96, 18, 8);
+        ctx.fillStyle = badgeBg;
+        ctx.fill();
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = '#fffaf0';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        setFont(ctx, 10, '900');
+        ctx.fillText(badgeText, cx, cy + 33.5);
+      }
+      ctx.restore();
+      return;
+    }
 
     if (isSelected) {
       ctx.beginPath();
@@ -1595,64 +1644,84 @@ export class GameRenderer {
     if (!c.active) return;
 
     const pos = getCockroachPosition(c);
-    const facing = c.vx >= 0 ? 0 : Math.PI;
+    const facing = c.vx >= 0 ? 1 : -1;
     const wiggle = Math.sin(c.wigglePhase) * 4;
+    const roachImg = state.sprites.get(Math.sin(c.wigglePhase * 0.8) > 0.45 ? 'event_roach_fly' : 'event_roach_crawl');
 
     ctx.save();
     ctx.translate(pos.x, pos.y);
 
     const pulse = 0.5 + 0.5 * Math.sin(state.timeNow * 14);
     ctx.beginPath();
-    ctx.arc(0, 0, 26 + pulse * 5, 0, Math.PI * 2);
+    ctx.arc(0, 0, 28 + pulse * 5, 0, Math.PI * 2);
     ctx.strokeStyle = state.snapshot.slapMode ? '#ffeb3b' : 'rgba(229, 57, 53, 0.78)';
     ctx.lineWidth = state.snapshot.slapMode ? 3.5 : 2.2;
     ctx.stroke();
 
-    ctx.rotate(facing);
-
-    ctx.strokeStyle = '#3b1e0e';
-    ctx.lineWidth = 2.2;
-    for (let i = -1; i <= 1; i += 1) {
-      const lx = i * 9;
-      const swing = (i % 2 === 0 ? 1 : -1) * wiggle * 0.6;
+    if (roachImg) {
+      ctx.scale(facing, 1);
+      ctx.rotate(Math.sin(c.wigglePhase) * 0.14);
+      drawSpriteFit(ctx, roachImg, 0, 0, 62, 62, 0.5);
+      ctx.restore();
+    } else {
+      ctx.rotate(facing > 0 ? 0 : Math.PI);
+      ctx.strokeStyle = '#3b1e0e';
+      ctx.lineWidth = 2.2;
+      for (let i = -1; i <= 1; i += 1) {
+        const lx = i * 9;
+        const swing = (i % 2 === 0 ? 1 : -1) * wiggle * 0.6;
+        ctx.beginPath();
+        ctx.moveTo(lx, -6);
+        ctx.lineTo(lx - 4 + swing, -17);
+        ctx.moveTo(lx, 6);
+        ctx.lineTo(lx - 4 - swing, 17);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#2d1407';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(lx, -6);
-      ctx.lineTo(lx - 4 + swing, -17);
-      ctx.moveTo(lx, 6);
-      ctx.lineTo(lx - 4 - swing, 17);
+      ctx.moveTo(15, -4);
+      ctx.quadraticCurveTo(28, -16 + wiggle, 38, -22 + wiggle);
+      ctx.moveTo(15, 4);
+      ctx.quadraticCurveTo(28, 16 - wiggle, 38, 22 - wiggle);
       ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 17, 10, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#5c2a12';
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 220, 180, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(-2, -3, 10, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
-    ctx.strokeStyle = '#2d1407';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(15, -4);
-    ctx.quadraticCurveTo(28, -16 + wiggle, 38, -22 + wiggle);
-    ctx.moveTo(15, 4);
-    ctx.quadraticCurveTo(28, 16 - wiggle, 38, 22 - wiggle);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 17, 10, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#5c2a12';
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.fillStyle = 'rgba(255, 220, 180, 0.34)';
-    ctx.beginPath();
-    ctx.ellipse(-2, -3, 10, 3, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
     ctx.textAlign = 'center';
-    drawRoundRect(ctx, pos.x - 30, pos.y - 38, 60, 16, 6);
+    drawRoundRect(ctx, pos.x - 30, pos.y - 42, 60, 16, 6);
     ctx.fillStyle = state.snapshot.slapMode ? '#c93b2b' : 'rgba(35, 27, 21, 0.86)';
     ctx.fill();
     ctx.fillStyle = '#fffaf0';
     setFont(ctx, 10, '900');
-    ctx.fillText(state.snapshot.slapMode ? '拍佢!!' : '双马尾', pos.x, pos.y - 30);
+    ctx.fillText(state.snapshot.slapMode ? '拍佢!!' : '双马尾', pos.x, pos.y - 34);
+  }
+
+  private drawSlapFx(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
+    const fx = state.slapFx;
+    if (!fx) return;
+    const img = state.sprites.get('fx_slap_burst');
+    if (!img) return;
+    const p = Math.min(1, fx.timer / fx.maxTimer);
+    const scale = p < 0.2 ? 0.65 + (p / 0.2) * 0.65 : 1.3 - (p - 0.2) * 0.25;
+    const alpha = p > 0.6 ? Math.max(0, (1 - p) / 0.4) : 1;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(fx.x, fx.y);
+    ctx.scale(scale, scale);
+    drawSpriteFit(ctx, img, 0, 0, 74, 68, 0.5);
+    ctx.restore();
   }
 
   // Diegetic countertop kitchenware stations (NO flat white card buttons!)
@@ -1670,7 +1739,43 @@ export class GameRenderer {
       ctx.scale(scale.sx, scale.sy);
       ctx.translate(-cx, -cy);
 
-      if (btn.id === 'batter') {
+      const toolSpriteKey = `tool_${btn.id}` as SpriteKey;
+      const toolImg = state.sprites.get(toolSpriteKey);
+      if (toolImg) {
+        if (btn.id === 'slipper' && (snapshot.slapMode || snapshot.cockroach.active)) {
+          const pulse = 0.5 + 0.5 * Math.sin(state.timeNow * 14);
+          ctx.beginPath();
+          ctx.ellipse(cx, cy - 4, 38 + pulse * 4, 28 + pulse * 4, 0, 0, Math.PI * 2);
+          ctx.fillStyle = snapshot.slapMode
+            ? 'rgba(255, 224, 92, 0.48)'
+            : `rgba(235, 58, 48, ${0.22 + pulse * 0.25})`;
+          ctx.fill();
+          ctx.strokeStyle = snapshot.slapMode ? '#e5a93c' : '#e03e2d';
+          ctx.lineWidth = 2.6;
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.ellipse(cx + 1, btn.rect.y + btn.rect.h - 21, 34, 8, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(30, 36, 42, 0.26)';
+        ctx.fill();
+        drawSpriteFit(ctx, toolImg, cx, btn.rect.y + btn.rect.h - 20, btn.rect.w - 8, btn.rect.h - 16, 1);
+
+        let plateLabel = btn.shortLabel;
+        let plateBg = '#2b2420';
+        if (btn.id === 'batter' && snapshot.upgrades.stone_mill) {
+          plateLabel = '米浆·自动';
+          plateBg = '#1e6b52';
+        } else if (btn.id === 'sauce' && snapshot.upgrades.head_soy) {
+          plateLabel = '甜豉油+3';
+          plateBg = '#8c3b0e';
+        } else if (btn.id === 'slipper' && (snapshot.slapMode || snapshot.cockroach.active)) {
+          plateLabel = snapshot.slapMode ? '拍蟑螂中!' : '快拿起!';
+          plateBg = '#c93b2b';
+        } else if (btn.id === 'trash') {
+          plateBg = '#3b444c';
+        }
+        this.drawNameplate(ctx, cx, btn.rect.y + btn.rect.h - 19, plateLabel, plateBg);
+      } else if (btn.id === 'batter') {
         this.drawBatterStation(ctx, btn, snapshot.upgrades.stone_mill);
       } else if (btn.id === 'egg' || btn.id === 'meat' || btn.id === 'lettuce' || btn.id === 'scallion') {
         this.drawGastronormPan(ctx, btn);
@@ -2038,36 +2143,55 @@ export class GameRenderer {
     const { drag, snapshot, pointer } = state;
 
     if (drag && drag.kind === 'sauce') {
+      const sauceImg = state.sprites.get('tool_sauce');
       ctx.save();
       ctx.translate(drag.pointer.x, drag.pointer.y);
-      ctx.rotate(-0.45);
-      drawRoundRect(ctx, -16, -10, 32, 28, 10);
-      ctx.fillStyle = '#733012';
-      ctx.fill();
-      ctx.strokeStyle = '#f5c242';
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
+      ctx.rotate(-0.3);
+      if (sauceImg) {
+        drawSpriteFit(ctx, sauceImg, 0, 0, 62, 62, 0.5);
+      } else {
+        drawRoundRect(ctx, -16, -10, 32, 28, 10);
+        ctx.fillStyle = '#733012';
+        ctx.fill();
+        ctx.strokeStyle = '#f5c242';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      }
       ctx.restore();
     } else if (drag && drag.kind === 'plate') {
       const plate = snapshot.plates[drag.sourceIndex];
       if (plate.status !== 'EMPTY') {
+        const pImg = state.sprites.get(this.pickPlateSpriteKey(plate));
         ctx.save();
         ctx.translate(drag.pointer.x, drag.pointer.y);
-        ctx.globalAlpha = 0.92;
-        ctx.beginPath();
-        ctx.arc(0, 0, 38, 0, Math.PI * 2);
-        ctx.fillStyle = '#fcfcfa';
-        ctx.fill();
-        ctx.strokeStyle = '#255299';
-        ctx.lineWidth = 3.5;
-        ctx.stroke();
-        this.drawPlatedRollGraphic(ctx, 0, 0, plate);
+        ctx.globalAlpha = 0.94;
+        if (pImg) {
+          drawSpriteFit(ctx, pImg, 0, 0, 96, 68, 0.5);
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 0, 38, 0, Math.PI * 2);
+          ctx.fillStyle = '#fcfcfa';
+          ctx.fill();
+          ctx.strokeStyle = '#255299';
+          ctx.lineWidth = 3.5;
+          ctx.stroke();
+          this.drawPlatedRollGraphic(ctx, 0, 0, plate);
+        }
         ctx.restore();
       }
     }
 
     if (snapshot.slapMode && pointer) {
-      this.drawFlipFlop(ctx, pointer.x + 8, pointer.y - 4, 1.05, -0.45);
+      const slipImg = state.sprites.get('tool_slipper');
+      if (slipImg) {
+        ctx.save();
+        ctx.translate(pointer.x + 8, pointer.y - 4);
+        ctx.rotate(-0.35);
+        drawSpriteFit(ctx, slipImg, 0, 0, 58, 48, 0.5);
+        ctx.restore();
+      } else {
+        this.drawFlipFlop(ctx, pointer.x + 8, pointer.y - 4, 1.05, -0.45);
+      }
     }
   }
 
@@ -2173,18 +2297,25 @@ export class GameRenderer {
     ctx.lineWidth = 2.4;
     ctx.stroke();
 
-    // Red-and-gold Cantonese arcade header stamp
-    drawRoundRect(ctx, card.x + card.w * 0.5 - 74, card.y + 28, 148, 28, 14);
-    ctx.fillStyle = '#c93b2b';
-    ctx.fill();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    // Hand-drawn wooden signboard decor (fallback to red-gold stamp)
+    const signImg = state.sprites.get('decor_signboard');
+    if (signImg) {
+      drawSpriteFit(ctx, signImg, card.x + card.w * 0.5, card.y + 42, 166, 62, 0.5);
+    } else {
+      drawRoundRect(ctx, card.x + card.w * 0.5 - 74, card.y + 28, 148, 28, 14);
+      ctx.fillStyle = '#c93b2b';
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffe596';
+      setFont(ctx, 13, '900');
+      ctx.fillText('广州西关老字号', card.x + card.w * 0.5, card.y + 42.5);
+    }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#ffe596';
-    setFont(ctx, 13, '900');
-    ctx.fillText('广州西关老字号', card.x + card.w * 0.5, card.y + 42.5);
 
     // Bold comic title
     setFont(ctx, 42, '900');
@@ -2320,14 +2451,21 @@ export class GameRenderer {
       ctx.lineWidth = 2.2;
       ctx.stroke();
 
+      const upgImg = state.sprites.get(`upgrade_${ul.id}` as SpriteKey);
+      let textLeft = ul.cardRect.x + 12;
+      if (upgImg) {
+        drawSpriteFit(ctx, upgImg, ul.cardRect.x + 32, ul.cardRect.y + ul.cardRect.h * 0.5, 48, 52, 0.5);
+        textLeft = ul.cardRect.x + 62;
+      }
+
       ctx.textAlign = 'left';
       ctx.fillStyle = '#1f4d3d';
       setFont(ctx, 15, '800');
-      ctx.fillText(def.name, ul.cardRect.x + 12, ul.cardRect.y + 23);
+      ctx.fillText(def.name, textLeft, ul.cardRect.y + 23);
 
       ctx.fillStyle = '#695848';
-      setFont(ctx, 12, '600');
-      ctx.fillText(def.shortDesc, ul.cardRect.x + 12, ul.cardRect.y + 45);
+      setFont(ctx, 11.5, '600');
+      ctx.fillText(def.shortDesc, textLeft, ul.cardRect.y + 45);
 
       const br = ul.buyBtnRect;
       drawRoundRect(ctx, br.x, br.y, br.w, br.h, 10);

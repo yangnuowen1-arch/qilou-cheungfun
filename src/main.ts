@@ -8,7 +8,8 @@ import { GameAudio } from './view/audio';
 import { InputController } from './view/input';
 import { JuiceManager } from './view/juice';
 import { computeStageTransform, createLayout, getDrawerVisualRect, type GameLayout, type StageTransform } from './view/layout';
-import { GameRenderer, getCockroachPosition } from './view/renderer';
+import { GameRenderer, getCockroachPosition, type SlapFxState } from './view/renderer';
+import { SpriteAtlas } from './view/spriteAtlas';
 
 declare const __MINITOOL_PROD__: boolean;
 
@@ -18,6 +19,7 @@ class QilouApp {
   private readonly engine = new GameEngine(GAME_CONFIG);
   private readonly audio = new GameAudio();
   private readonly juice = new JuiceManager();
+  private readonly sprites = new SpriteAtlas();
   private readonly renderer = new GameRenderer();
   private readonly storage = createStorageAdapter(__MINITOOL_PROD__);
   private readonly input: InputController;
@@ -35,6 +37,8 @@ class QilouApp {
   private rafId = 0;
   private timeNow = 0;
   private keepScreenOnActive = false;
+  private chefProudTimer = 0;
+  private slapFx: SlapFxState | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -66,6 +70,7 @@ class QilouApp {
     });
 
     this.syncViewport();
+    this.sprites.preloadAll();
     this.bindLifecycleEvents();
     this.hideStaticShell();
     void this.bootstrapPlatformAndSave();
@@ -166,6 +171,15 @@ class QilouApp {
     if (this.toastTimer > 0) {
       this.toastTimer = Math.max(0, this.toastTimer - rawDt);
     }
+    if (this.chefProudTimer > 0) {
+      this.chefProudTimer = Math.max(0, this.chefProudTimer - rawDt);
+    }
+    if (this.slapFx) {
+      this.slapFx.timer += rawDt;
+      if (this.slapFx.timer >= this.slapFx.maxTimer) {
+        this.slapFx = null;
+      }
+    }
 
     // Advance pure game engine only when not in hit-stop
     if (!this.juice.isHitStopped()) {
@@ -202,6 +216,7 @@ class QilouApp {
       layout: this.layout,
       transform: this.transform,
       juice: this.juice,
+      sprites: this.sprites,
       muted: this.audio.isMuted(),
       debugOpen: this.debugOpen,
       drag: this.input.getActiveDrag(),
@@ -210,6 +225,8 @@ class QilouApp {
       toastAlpha: this.toastTimer < 0.4 ? this.toastTimer / 0.4 : 1,
       timeNow: this.timeNow,
       drawerPullAnim: this.drawerPullAnim,
+      chefProud: this.chefProudTimer > 0,
+      slapFx: this.slapFx,
     });
 
     this.rafId = window.requestAnimationFrame((ts) => this.frame(ts));
@@ -223,6 +240,8 @@ class QilouApp {
       switch (ev.type) {
         case 'GAME_START':
           this.juice.clear();
+          this.chefProudTimer = 0;
+          this.slapFx = null;
           this.updateKeepScreenOn(true);
           this.audio.playPerfectDing();
           this.juice.spawnPopup(`第 ${ev.day} 天开档！`, 225, 290, '#ffe596', 24);
@@ -322,6 +341,7 @@ class QilouApp {
           const prefix = ev.isRunnerCaught ? `捉到! +${ev.amount}` : ev.quality === 'PERFECT' ? `+${ev.amount} 完美!` : `+${ev.amount}`;
           this.juice.spawnPopup(prefix, sl.coinOrigin.x, sl.coinOrigin.y - 24, '#ffe596', ev.quality === 'PERFECT' ? 19 : 16);
           if (ev.quality === 'PERFECT' || ev.isRunnerCaught) {
+            this.chefProudTimer = 1.8;
             void vibrateShort('light');
           }
           break;
@@ -351,6 +371,7 @@ class QilouApp {
         case 'COCKROACH_SLAPPED': {
           const pos = getCockroachPosition(snap.cockroach);
           this.audio.playSlap();
+          this.slapFx = { x: pos.x, y: pos.y, timer: 0, maxTimer: 0.55 };
           this.juice.spawnSlapBurst(pos.x, pos.y);
           this.juice.spawnCoins(pos.x, pos.y, this.layout.coinsTarget.x, this.layout.coinsTarget.y, 3);
           this.juice.spawnPopup(ev.text, pos.x, pos.y - 26, '#ffe596', 18);
@@ -367,6 +388,7 @@ class QilouApp {
         }
 
         case 'RUNNER_CAUGHT':
+          this.chefProudTimer = 1.8;
           this.juice.addTrauma(0.35);
           this.juice.triggerHitStop(0.042);
           void vibrateShort('medium');
